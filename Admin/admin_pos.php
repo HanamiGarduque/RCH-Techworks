@@ -174,16 +174,7 @@ redirectIfRoleMismatch('admin'); // only admins can access
                                     i.item_image,
                                     i.price,
                                     i.category,
-                                    CASE 
-                                        WHEN i.item_name IN ('18.9L Round Gallon', '20L Slim Gallon', '10L Slim Gallon')
-                                        THEN (
-                                            SELECT COUNT(*) 
-                                            FROM gallon_ownership go
-                                            WHERE go.gallon_type = i.item_name
-                                            AND go.status NOT IN ('Damaged', 'Lost')
-                                        )
-                                        ELSE i.total_quantity
-                                    END AS quantity
+                                    i.total_quantity AS quantity
                                 FROM inventory i
                                 WHERE i.for_sale = 1
                                 ORDER BY 
@@ -223,7 +214,7 @@ redirectIfRoleMismatch('admin'); // only admins can access
                                     </div>
                                     <h3 class='font-semibold text-sm text-gray-800 mb-1 truncate'>{$item_name}</h3>
                                     <p class='text-blue-600 font-bold text-lg'>₱{$price}</p>
-                                    <p class='text-xs text-gray-500'>Stock: {$quantity}</p>
+                                    " . (!$isService ? "<p class='text-xs text-gray-500'>Stock: {$quantity}</p>" : "") . "
                                 </div>";
                             }
                             ?>

@@ -264,6 +264,7 @@ $user_name = $_SESSION['name'] ?? 'Admin';
         let contactsRefreshInterval = null;
         let messagesRefreshInterval = null;
         let selectedImageFile = null;
+        let lastMarkedReadMessageId = 0;
 
         // Validate session
         if (!currentUserId) {
@@ -512,7 +513,9 @@ $user_name = $_SESSION['name'] ?? 'Admin';
                     this.classList.remove('hover:bg-gray-50');
 
                     // Update active receiver
+                    clearImagePreview();
                     activeReceiverId = receiverId;
+                    lastMarkedReadMessageId = 0;
                     activeReceiverName = receiverName;
                     activeReceiverInitials = receiverInitials;
 
@@ -574,27 +577,43 @@ $user_name = $_SESSION['name'] ?? 'Admin';
         function loadMessages(forceScrollToBottom = false) {
             if (!activeReceiverId) return;
 
-            fetch(`get_messages.php?sender_id=${currentUserId}&receiver_id=${activeReceiverId}`)
+            fetch(`get_messages.php?receiver_id=${activeReceiverId}`)
                 .then(res => {
-                    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+                    if (!res.ok) {
+                        throw new Error(`HTTP error! status: ${res.status}`);
+                    }
                     return res.json();
                 })
                 .then(response => {
-                    console.log("Messages response:", response);
-
-                    let data = Array.isArray(response) ? response : (response.data || []);
+                    let data = Array.isArray(response)
+                        ? response
+                        : (response.data || []);
 
                     if (response.success === false) {
-                        console.error("API Error:", response.message);
                         showError(response.message || 'Failed to load messages');
                         return;
                     }
 
                     renderMessages(data, forceScrollToBottom);
+
+                    const hasNewIncomingMessage = data.some(msg =>
+                        Number(msg.sender_id) === Number(activeReceiverId) &&
+                        Number(msg.message_id) > lastMarkedReadMessageId
+                    );
+
+                    if (hasNewIncomingMessage) {
+                        markAsRead(activeReceiverId);
+                    }
+
+                    if (data.length > 0) {
+                        lastMarkedReadMessageId = Math.max(
+                            lastMarkedReadMessageId,
+                            ...data.map(msg => Number(msg.message_id))
+                        );
+                    }
                 })
                 .catch(err => {
                     console.error("Error loading messages:", err);
-                    showError('Failed to load messages. Please check console for details.');
                 });
         }
 
@@ -761,7 +780,6 @@ $user_name = $_SESSION['name'] ?? 'Admin';
             }
 
             const formData = new FormData();
-            formData.append('sender_id', currentUserId);
             formData.append('receiver_id', activeReceiverId);
             formData.append('message', message);
 

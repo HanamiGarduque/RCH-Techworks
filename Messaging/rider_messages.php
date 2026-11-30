@@ -258,6 +258,7 @@ $user_name = $_SESSION['name'] ?? 'Rider';
         let contactsRefreshInterval = null;
         let messagesRefreshInterval = null;
         let selectedImageFile = null;
+        let lastMarkedReadMessageId = 0;
 
         const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
             'July', 'August', 'September', 'October', 'November', 'December'
@@ -362,9 +363,14 @@ $user_name = $_SESSION['name'] ?? 'Rider';
             document.getElementById('chat-back-header').classList.add('hidden');
 
             activeReceiverId = null;
+
+            clearImagePreview();
+
             document.getElementById('message-input').disabled = true;
             document.getElementById('send-btn').disabled = true;
             document.getElementById('attach-btn').disabled = true;
+
+            
         }
 
         function showChatView(receiverId, receiverName, receiverInitials) {
@@ -385,6 +391,7 @@ $user_name = $_SESSION['name'] ?? 'Rider';
 
             // Set active receiver
             activeReceiverId = receiverId;
+            lastMarkedReadMessageId = 0;
             activeReceiverName = receiverName;
             activeReceiverInitials = receiverInitials;
 
@@ -440,46 +447,54 @@ $user_name = $_SESSION['name'] ?? 'Rider';
             container.innerHTML = '';
 
             data.forEach(contact => {
-                const unreadClass = contact.has_unread ? 'font-bold text-gray-900' : 'text-gray-700';
-                const lastMsgClass = contact.has_unread ? 'font-semibold text-gray-900' : 'text-gray-500';
-                const timeDisplay = formatLastMessageTime(contact.last_message_time);
+                const contactItem = document.createElement('div');
 
-                const contactHTML = `
-                    <div class="contact-item relative bg-white border border-gray-200 rounded-xl p-3 mb-2 cursor-pointer hover:shadow-sm transition-all"
-                         data-receiver-id="${contact.user_id}" 
-                         data-receiver-name="${contact.name}"
-                         data-receiver-initials="${contact.initials}">
-                        ${contact.unread_count > 0 ? `<div class="contact-badge">${contact.unread_count}</div>` : ''}
-                        <div class="flex items-center justify-between">
-                            <div class="flex items-center gap-2 flex-1 min-w-0">
-                                <div class="w-11 h-11 bg-gradient-to-br ${contact.avatar_color} rounded-full flex items-center justify-center flex-shrink-0 text-white font-bold text-sm">
-                                    ${contact.initials}
-                                </div>
-                                <div class="flex-1 min-w-0">
-                                    <p class="${unreadClass} text-sm truncate">${contact.name}</p>
-                                    <p class="text-xs truncate ${lastMsgClass}">${contact.last_message || 'No messages yet'}</p>
-                                </div>
+                contactItem.className = 'contact-item relative bg-white border border-gray-200 rounded-xl p-3 mb-2 cursor-pointer hover:shadow-sm transition-all';
+
+                contactItem.dataset.receiverId = contact.user_id;
+
+                const unreadBadge = contact.unread_count > 0
+                    ? `<div class="contact-badge">${Number(contact.unread_count)}</div>`
+                    : '';
+
+                const unreadClass = contact.has_unread
+                    ? 'font-bold text-gray-900'
+                    : 'text-gray-700';
+
+                const lastMsgClass = contact.has_unread
+                    ? 'font-semibold text-gray-900'
+                    : 'text-gray-500';
+
+                contactItem.innerHTML = `
+                    ${unreadBadge}
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2 flex-1 min-w-0">
+                            <div class="w-11 h-11 bg-gradient-to-br ${contact.avatar_color} rounded-full flex items-center justify-center flex-shrink-0 text-white font-bold text-sm">
+                                ${contact.initials}
                             </div>
-                            <span class="text-xs text-gray-400 ml-2 flex-shrink-0">${timeDisplay}</span>
+                            <div class="flex-1 min-w-0">
+                                <p class="${unreadClass} text-sm truncate contact-name"></p>
+                                <p class="text-xs truncate ${lastMsgClass} contact-last-message"></p>
+                            </div>
                         </div>
+                        <span class="text-xs text-gray-400 ml-2 flex-shrink-0">
+                            ${formatLastMessageTime(contact.last_message_time)}
+                        </span>
                     </div>
                 `;
 
-                container.insertAdjacentHTML('beforeend', contactHTML);
-            });
+                contactItem.querySelector('.contact-name').textContent = contact.name;
+                contactItem.querySelector('.contact-last-message').textContent = contact.last_message || 'No messages yet';
 
-            attachContactListeners();
-        }
-
-        function attachContactListeners() {
-            document.querySelectorAll('.contact-item').forEach(item => {
-                item.addEventListener('click', function() {
-                    const receiverId = this.getAttribute('data-receiver-id');
-                    const receiverName = this.getAttribute('data-receiver-name');
-                    const receiverInitials = this.getAttribute('data-receiver-initials');
-
-                    showChatView(receiverId, receiverName, receiverInitials);
+                contactItem.addEventListener('click', () => {
+                    showChatView(
+                        Number(contact.user_id),
+                        contact.name,
+                        contact.initials
+                    );
                 });
+
+                container.appendChild(contactItem);
             });
         }
 
@@ -503,18 +518,36 @@ $user_name = $_SESSION['name'] ?? 'Rider';
         function loadMessages(forceScrollToBottom = false) {
             if (!activeReceiverId) return;
 
-            fetch(`get_messages.php?sender_id=${currentUserId}&receiver_id=${activeReceiverId}`)
+            fetch(`get_messages.php?receiver_id=${activeReceiverId}`)
                 .then(res => {
                     if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
                     return res.json();
                 })
                 .then(response => {
                     let data = Array.isArray(response) ? response : (response.data || []);
+
                     if (response.success === false) {
                         showError(response.message || 'Failed to load messages');
                         return;
                     }
+
                     renderMessages(data, forceScrollToBottom);
+
+                    const hasNewIncomingMessage = data.some(msg =>
+                        Number(msg.sender_id) === Number(activeReceiverId) &&
+                        Number(msg.message_id) > lastMarkedReadMessageId
+                    );
+
+                    if (hasNewIncomingMessage) {
+                        markAsRead(activeReceiverId);
+                    }
+
+                    if (data.length > 0) {
+                        lastMarkedReadMessageId = Math.max(
+                            lastMarkedReadMessageId,
+                            ...data.map(msg => Number(msg.message_id))
+                        );
+                    }
                 })
                 .catch(err => {
                     console.error("Error loading messages:", err);
@@ -556,12 +589,15 @@ $user_name = $_SESSION['name'] ?? 'Rider';
                 }
 
                 let bubbleContent = '';
+
                 if (msg.image_path && msg.image_path.trim() !== '') {
-                    bubbleContent = `<img src="${msg.image_path}" 
-                        alt="Sent image" 
-                        class="max-w-[200px] rounded-lg cursor-pointer hover:opacity-90 transition"
-                        onclick="openImageModal('${msg.image_path}')"
-                        onerror="this.style.display='none'; this.parentElement.innerHTML='<p class=\\'text-xs italic\\'>Image unavailable</p>';">`;
+                    bubbleContent = `
+                        <img
+                            src="${msg.image_path}"
+                            alt="Sent image"
+                            class="max-w-[200px] rounded-lg cursor-pointer hover:opacity-90 transition message-image"
+                        >
+                    `;
                 } else if (msg.message && msg.message.trim() !== '') {
                     const escapedMessage = msg.message
                         .replace(/&/g, '&amp;')
@@ -570,6 +606,7 @@ $user_name = $_SESSION['name'] ?? 'Rider';
                         .replace(/"/g, '&quot;')
                         .replace(/'/g, '&#039;')
                         .replace(/\n/g, '<br>');
+
                     bubbleContent = `<p class="text-sm break-words">${escapedMessage}</p>`;
                 }
 
@@ -603,6 +640,22 @@ $user_name = $_SESSION['name'] ?? 'Rider';
                 `;
 
                 container.insertAdjacentHTML('beforeend', messageHTML);
+
+                const messageImages = container.querySelectorAll('.message-image');
+
+                messageImages.forEach(img => {
+                    if (!img.dataset.listenerAttached) {
+                        img.dataset.listenerAttached = 'true';
+
+                        img.addEventListener('click', () => {
+                            openImageModal(img.src);
+                        });
+
+                        img.addEventListener('error', () => {
+                            img.style.display = 'none';
+                        });
+                    }
+                });
             });
 
             if (forceScrollToBottom || wasScrolledToBottom) {
@@ -674,7 +727,6 @@ $user_name = $_SESSION['name'] ?? 'Rider';
             }
 
             const formData = new FormData();
-            formData.append('sender_id', currentUserId);
             formData.append('receiver_id', activeReceiverId);
             formData.append('message', message);
 

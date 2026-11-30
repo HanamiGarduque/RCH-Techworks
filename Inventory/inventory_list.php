@@ -102,6 +102,11 @@ $db = $database->getConnect();
                             <button
                                 class="px-4 py-2 rounded-full border-none cursor-pointer font-semibold transition-all duration-300 bg-blue-50 text-blue-500 hover:bg-gray-200"
                                 onclick="filterTab(this)">
+                                <i class="fas fa-concierge-bell mr-2"></i>Services
+                            </button>
+                            <button
+                                class="px-4 py-2 rounded-full border-none cursor-pointer font-semibold transition-all duration-300 bg-blue-50 text-blue-500 hover:bg-gray-200"
+                                onclick="filterTab(this)">
                                 <i class="fas fa-water mr-2"></i>Gallons
                             </button>
                             <button
@@ -135,18 +140,11 @@ $db = $database->getConnect();
                                             i.price,
                                             i.category,
                                             i.for_sale,
-                                            CASE 
-                                                WHEN i.item_name IN ('18.9L Round Gallon', '20L Slim Gallon', '10L Slim Gallon')
-                                                THEN (
-                                                    SELECT COUNT(*)
-                                                    FROM gallon_ownership go
-                                                    WHERE go.gallon_type = i.item_name
-                                                    AND go.status NOT IN ('Damaged', 'Lost')
-                                                )
-                                                ELSE i.total_quantity
-                                            END AS quantity
+                                            i.total_quantity AS quantity
                                         FROM inventory i
-                                        WHERE i.item_name NOT IN ('Refill (18.9L RG)', 'Refill (20L SG)', 'Refill (10L SG)');
+                                        ORDER BY 
+                                            CASE WHEN i.category = 'services' THEN 0 ELSE 1 END,
+                                            i.item_name ASC
                                     ";
 
                                     $stmt = $db->prepare($query);
@@ -180,11 +178,19 @@ $db = $database->getConnect();
                                                 data-for-sale="' . $forSale . '">
                                                 <img src="../Assets/' . $item_image . '" alt="' . $item_name . '" class="w-24 h-24 object-cover rounded-lg mb-3">
                                                 <h2 class="text-lg font-semibold text-gray-800 text-center mb-1">' . $item_name . '</h2>
-                                                <p class="text-sm text-gray-600 mb-1">Quantity: <span class="font-medium">' . $quantity . '</span></p>
+                                                ' . (strtolower($category) === 'services' ? '' : '
+                                                <p class="text-sm text-gray-600 mb-1">
+                                                    Quantity: <span class="font-medium">' . $quantity . '</span>
+                                                </p>
+                                                ') . '
                                                 <p class="text-sm text-gray-600 mb-1">Price: <span class="font-medium text-blue-600">₱' . $price . '</span></p>
-                                                <p class="text-sm font-semibold ' . $statusColor . ' px-3 py-1 rounded-full mb-3">' . $status . '</p>
+                                                ' . (strtolower($category) === 'services' ? '' : '
+                                                <p class="text-sm font-semibold ' . $statusColor . ' px-3 py-1 rounded-full mb-3">
+                                                    ' . $status . '
+                                                </p>
+                                                ') . '
                                                 <div class="flex gap-3">
-                                                    <button class="bg-blue-500 hover:bg-blue-600 text-white px-4 py-1 rounded-md text-sm font-medium shadow" onclick="editItem(' . $item_id . ')">
+                                                    <button class="bg-blue-500 hover:bg-blue-600 text-white px-4 py-1 rounded-md text-sm font-medium shadow" onclick="editItem(' . $item_id . ', this)">
                                                         <i class="fas fa-edit mr-1"></i>Edit
                                                     </button>
                                                     <button class="bg-red-500 hover:bg-red-600 text-white px-4 py-1 rounded-md text-sm font-medium shadow" onclick="deleteItem(' . $item_id . ')">
@@ -212,9 +218,22 @@ $db = $database->getConnect();
         </div>
     </div>
     </div>
-    <script src="..Admin/includes/admin_toast.js"></script>
+    <script src="../Admin/includes/admin_toast.js"></script>
 
     <script>
+        // Block "-", "+", "e" in number inputs
+        function blockInvalidNumberKeys(e) {
+            if (['-', '+', 'e', 'E'].includes(e.key)) {
+                e.preventDefault();
+            }
+        }
+
+        // Validate price (also catches paste / manual edits)
+        function isValidPrice(value) {
+            const num = parseFloat(value);
+            return !isNaN(num) && num >= 0;
+        }
+
         function searchCards() {
             const input = document.getElementById("searchInput");
             const filter = input.value.toLowerCase();
@@ -273,7 +292,9 @@ $db = $database->getConnect();
 
                 if (filter === "All") {
                     show = true;
-                } else if (filter === "Gallons" && category === "gallons") {
+                } else if (filter === "Services" && category === "services") {
+                    show = true;
+                } else if (filter === "Gallons" && category === "gallon") {
                     show = true;
                 } else if (filter === "Accessories" && category === "accessories") {
                     show = true;
@@ -287,72 +308,74 @@ $db = $database->getConnect();
 
         //edit item modal
 
-        function editItem(itemId) {
-            const card = event.target.closest('.inventory-card');
+        
+            function editItem(itemId, button) {
+            const card = button.closest('.inventory-card');
+
             const name = card.querySelector('h2').innerText;
-            const quantity = card.querySelector('p:nth-child(3) span').innerText;
-            const price = card.querySelector('p:nth-child(4) span').innerText.replace('₱', '').trim();
             const category = card.getAttribute('data-category');
             const forSale = card.getAttribute('data-for-sale') === "1";
+
+            const isRefill = name.toLowerCase().includes("refill") ||
+                            category.toLowerCase() === "services";
+
+            // Get quantity only if the item has a quantity field
+            const quantityElement = card.querySelector('p span');
+            const quantity = quantityElement ? quantityElement.innerText : 0;
+
+            // Get price regardless of category
+            const priceElement = Array.from(card.querySelectorAll('p'))
+                .find(p => p.textContent.includes('Price:'));
+
+            const price = priceElement
+                ? priceElement.querySelector('span').innerText.replace('₱', '').trim()
+                : '0.00';
 
             const modal = document.createElement('div');
             modal.className = "fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50";
 
-            const qtyField = (category === "gallons") ? `
-    <div class="flex flex-col items-start mb-4 w-full">
-        <span class="font-medium text-blue-500 mb-1">Quantity:</span>
+            const qtyField = isRefill ? '' : `
+                <div class="w-full mb-4">
 
-        <input type="number" id="editQty${itemId}" value="${quantity}" disabled
-            class="w-full border border-gray-300 rounded-md px-3 py-2 text-center font-medium bg-gray-100 cursor-not-allowed" />
+                    <div class="flex items-center justify-between mb-3">
+                        <span class="font-medium text-blue-500">Quantity:</span>
+                        <p class="text-sm text-gray-700">
+                            Current:
+                            <span id="currentQty${itemId}" class="font-semibold text-blue-500">${quantity}</span>
+                        </p>
+                    </div>
 
-        <p class="text-xs text-gray-500 italic mt-2">Quantity cannot be edited for Gallon items.</p>
-    </div>
-` : `
-    <div class="w-full mb-4">
+                    <div class="flex justify-center mb-3">
+                        <div class="flex items-center gap-3 bg-gray-50 px-4 py-2 rounded-lg shadow-sm border border-gray-200">
 
-        <!-- Top row: Quantity label + current qty -->
-        <div class="flex items-center justify-between mb-3">
-            <span class="font-medium text-blue-500">Quantity:</span>
-            <p class="text-sm text-gray-700">
-                Current: 
-                <span id="currentQty${itemId}" class="font-semibold text-blue-500">${quantity}</span>
-            </p>
-        </div>
+                            <button type="button" onclick="changeQtyToAdd(${itemId}, -1)"
+                                class="bg-gray-200 hover:bg-gray-300 text-lg w-8 h-8 rounded-full font-bold">−</button>
 
-        <!-- Beautiful centered - + controls -->
-<div class="flex justify-center mb-3">
-    <div class="flex items-center gap-3 bg-gray-50 px-4 py-2 rounded-lg shadow-sm border border-gray-200">
+                            <input
+                                type="number"
+                                id="qtyToAdd${itemId}"
+                                value="0"
+                                min="0"
+                                max="100"
+                                onkeydown="blockInvalidNumberKeys(event)"
+                                class="w-20 text-center border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 font-medium"
+                                oninput="limitManualQty(${itemId})"
+                            />
 
-        <button type="button" onclick="changeQtyToAdd(${itemId}, -1)"
-            class="bg-gray-200 hover:bg-gray-300 text-lg w-8 h-8 rounded-full font-bold">−</button>
+                            <button type="button" onclick="changeQtyToAdd(${itemId}, 1)"
+                                class="bg-gray-200 hover:bg-gray-300 text-lg w-8 h-8 rounded-full font-bold">+</button>
 
-        <input 
-            type="number" 
-            id="qtyToAdd${itemId}" 
-            value="0" 
-            min="0" 
-            max="100"
-            class="w-20 text-center border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 font-medium"
-            oninput="limitManualQty(${itemId})"
-        />
+                        </div>
+                    </div>
 
-        <button type="button" onclick="changeQtyToAdd(${itemId}, 1)"
-            class="bg-gray-200 hover:bg-gray-300 text-lg w-8 h-8 rounded-full font-bold">+</button>
+                    <p class="text-center text-sm text-gray-700 font-medium">
+                        New Total:
+                        <span id="totalQty${itemId}" class="text-blue-600 font-semibold">${quantity}</span>
+                    </p>
 
-    </div>
-</div>
-
- 
-
-        <!-- New Total Qty -->
-        <p class="text-center text-sm text-gray-700 font-medium">
-            New Total: 
-            <span id="totalQty${itemId}" class="text-blue-600 font-semibold">${quantity}</span>
-        </p>
-
-        <input type="hidden" id="editQty${itemId}" value="${quantity}">
-    </div>
-`;
+                    <input type="hidden" id="editQty${itemId}" value="${quantity}">
+                </div>
+            `;
 
 
             const forSaleSwitch = `
@@ -380,7 +403,8 @@ $db = $database->getConnect();
                     <span class="text-left font-medium text-blue-500 mr-2 w-1/3">Item Price:</span>
                     <div class="flex items-center w-2/3">
                         <span class="px-3 py-2 bg-gray-100 border border-r-0 border-gray-300 rounded-l-md text-gray-700">Php</span>
-                        <input type="number" id="editPrice${itemId}" value="${price}" step="0.01"
+                        <input type="number" id="editPrice${itemId}" value="${price}" step="0.01" min="0"
+                            onkeydown="blockInvalidNumberKeys(event)"
                             class="w-full border border-gray-300 rounded-r-md px-3 py-2 focus:ring-2 focus:ring-blue-500 font-medium" />
                     </div>
                 </div>
@@ -462,10 +486,20 @@ $db = $database->getConnect();
             const newName = document.getElementById(`editName${itemId}`).value;
             const newPrice = document.getElementById(`editPrice${itemId}`).value;
 
-            // This is now the *final quantity* after calculation (current + toAdd)
-            const newQty = (category === "gallons") ?
-                null :
-                document.getElementById(`editQty${itemId}`).value;
+            // ✅ Price validation
+            if (!isValidPrice(newPrice)) {
+                Swal.fire('Invalid Price', 'Price cannot be negative or empty.', 'warning');
+                return;
+            }
+
+            const qtyElement = document.getElementById(`editQty${itemId}`);
+            const newQty = qtyElement ? qtyElement.value : null;
+
+            // ✅ Quantity validation
+            if (newQty !== null && (isNaN(parseInt(newQty)) || parseInt(newQty) < 0)) {
+                Swal.fire('Invalid Quantity', 'Quantity cannot be negative.', 'warning');
+                return;
+            }
 
             // Get for sale toggle
             const forSale = document.getElementById(`editForSale${itemId}`).checked ? 1 : 0;
@@ -481,8 +515,14 @@ $db = $database->getConnect();
                     },
                     body: bodyData
                 })
-                .then(res => res.text())
+                .then(res => res.json())
                 .then(data => {
+                    // ✅ Show server-side errors
+                    if (!data.success) {
+                        Swal.fire('Error', data.message || 'Failed to update item.', 'error');
+                        return;
+                    }
+
                     Swal.fire({
                         icon: 'success',
                         title: 'Updated Successfully',
@@ -514,7 +554,7 @@ $db = $database->getConnect();
                         card.classList.remove('opacity-50');
                     });
                 })
-                .catch(err => console.error(err));
+                .catch(() => Swal.fire('Error', 'Request failed.', 'error'));
         }
 
 
@@ -626,7 +666,8 @@ $db = $database->getConnect();
                             <div class="flex items-center gap-2 w-2/3">
                                 <button type="button" onclick="adjustAddQuantity(-1)"
                                     class="bg-gray-200 hover:bg-gray-300 text-lg w-8 h-8 rounded-full font-bold">−</button>
-                                <input type="number" id="addQuantity" name="quantity" value="0" min="0"
+                                <input type="number" id="addQuantity" name="quantity" value="0" min="0" max="100"
+                                    onkeydown="blockInvalidNumberKeys(event)"
                                     class="w-full text-center border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
                                 <button type="button" onclick="adjustAddQuantity(1)"
                                     class="bg-gray-200 hover:bg-gray-300 text-lg w-8 h-8 rounded-full font-bold">+</button>
@@ -638,7 +679,8 @@ $db = $database->getConnect();
                             <span class="text-left font-medium text-blue-500 mr-2 w-1/3">Item Price:</span>
                             <div class="flex items-center w-2/3">
                                 <span class="px-3 py-2 bg-gray-100 border border-r-0 border-gray-300 rounded-l-md text-gray-700">Php</span>
-                                <input type="number" id="addPrice" name="price" step="0.01"
+                                <input type="number" id="addPrice" name="price" step="0.01" min="0"
+                                    onkeydown="blockInvalidNumberKeys(event)"
                                     class="w-full border border-gray-300 rounded-r-md px-3 py-2 focus:ring-2 focus:ring-blue-500 font-medium" required />
                             </div>
                         </div>
@@ -704,9 +746,23 @@ $db = $database->getConnect();
             if (e.target && e.target.id === 'addItemForm') {
                 e.preventDefault();
 
-                // Enforce max 100 before submitting
+                // ✅ Price validation
+                const priceVal = document.getElementById('addPrice').value;
+                if (!isValidPrice(priceVal)) {
+                    Swal.fire('Invalid Price', 'Price cannot be negative or empty.', 'warning');
+                    return;
+                }
+
+                // Enforce min 0 and max 100 before submitting
                 const qtyInput = document.getElementById("addQuantity");
                 let qty = parseInt(qtyInput.value) || 0;
+
+                // ✅ Negative quantity check
+                if (qty < 0) {
+                    qtyInput.value = 0;
+                    Swal.fire('Invalid Quantity', 'Quantity cannot be negative.', 'warning');
+                    return;
+                }
 
                 if (qty > 100) {
                     qty = 100;

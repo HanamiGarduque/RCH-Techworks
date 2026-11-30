@@ -1,175 +1,159 @@
+
 <?php
-// Prevent any output before JSON
 ob_start();
 
-// Set headers
 header('Content-Type: application/json');
-
-// Disable error display
 ini_set('display_errors', 0);
 error_reporting(E_ALL);
 
-// Start session if not already started
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+$imagePath = null;
+$uploadDir = null;
+
 try {
     require_once __DIR__ . '/../Database/db_connection.php';
-    
+
+    // Sender must come from the logged-in session.
+    $senderId = (int) ($_SESSION['id'] ?? 0);
+
+    if ($senderId <= 0) {
+        http_response_code(401);
+        throw new Exception('No active session.');
+    }
+
+    $receiverId = (int) ($_POST['receiver_id'] ?? 0);
+    $message = trim($_POST['message'] ?? '');
+
+    if ($receiverId <= 0 || $receiverId === $senderId) {
+        http_response_code(400);
+        throw new Exception('Invalid receiver.');
+    }
+
+    if ($message === '' && empty($_FILES['image']['name'])) {
+        http_response_code(400);
+        throw new Exception('Please enter a message or attach an image.');
+    }
+
     $database = new Database();
     $db = $database->getConnect();
 
-    // Validate required parameters
-    if (!isset($_POST['sender_id']) || !isset($_POST['receiver_id'])) {
-        ob_clean();
-        echo json_encode([
-            'success' => false,
-            'message' => 'Sender and receiver IDs are required'
-        ]);
-        exit;
+    // Validate receiver account.
+    $checkReceiver = $db->prepare("
+        SELECT user_id
+        FROM users
+        WHERE user_id = :receiver_id
+          AND status = 'active'
+        LIMIT 1
+    ");
+
+    $checkReceiver->execute([
+        ':receiver_id' => $receiverId
+    ]);
+
+    if (!$checkReceiver->fetchColumn()) {
+        http_response_code(404);
+        throw new Exception('Receiver not found or inactive.');
     }
 
-    $sender_id = (int)$_POST['sender_id'];
-    $receiver_id = (int)$_POST['receiver_id'];
-    $message = isset($_POST['message']) ? trim($_POST['message']) : '';
-    $image_path = null;
-
-    // Validate that we have either a message or an image
-    if (empty($message) && empty($_FILES['image']['name'])) {
-        ob_clean();
-        echo json_encode([
-            'success' => false,
-            'message' => 'Message or image is required'
-        ]);
-        exit;
-    }
-
-    // Handle image upload if present
-    if (isset($_FILES['image']) && $_FILES['image']['error'] === UPLOAD_ERR_OK) {
+    // Validate and upload image if provided.
+    if (
+        isset($_FILES['image']) &&
+        $_FILES['image']['error'] !== UPLOAD_ERR_NO_FILE
+    ) {
         $file = $_FILES['image'];
-        
-        // Validate file type
-        $allowed_types = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
-        $file_type = mime_content_type($file['tmp_name']);
-        
-        if (!in_array($file_type, $allowed_types)) {
-            ob_clean();
-            echo json_encode([
-                'success' => false,
-                'message' => 'Invalid file type. Only JPEG, PNG, GIF, and WebP are allowed.'
-            ]);
-            exit;
+
+        if ($file['error'] !== UPLOAD_ERR_OK) {
+            throw new Exception('Image upload failed.');
         }
 
-        // Validate file size (5MB max)
         if ($file['size'] > 5 * 1024 * 1024) {
-            ob_clean();
-            echo json_encode([
-                'success' => false,
-                'message' => 'File size exceeds 5MB limit'
-            ]);
-            exit;
+            throw new Exception('Image must not exceed 5MB.');
         }
 
-        // Create uploads directory if it doesn't exist
-        $upload_dir = __DIR__ . '/uploads/';
-        if (!is_dir($upload_dir)) {
-            if (!mkdir($upload_dir, 0755, true)) {
-                ob_clean();
-                echo json_encode([
-                    'success' => false,
-                    'message' => 'Failed to create upload directory'
-                ]);
-                exit;
+        $allowedTypes = [
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            'image/gif' => 'gif',
+            'image/webp' => 'webp'
+        ];
+
+        $fileInfo = new finfo(FILEINFO_MIME_TYPE);
+        $mimeType = $fileInfo->file($file['tmp_name']);
+
+        if (!isset($allowedTypes[$mimeType])) {
+            throw new Exception('Only JPEG, PNG, GIF, and WebP are allowed.');
+        }
+
+        // Use one shared upload directory for all roles.
+        $uploadDir = __DIR__ . '/../uploads/messages/';
+
+        if (!is_dir($uploadDir)) {
+            if (!mkdir($uploadDir, 0755, true)) {
+                throw new Exception('Unable to create image directory.');
             }
         }
 
-        // Generate unique filename
-        $file_extension = pathinfo($file['name'], PATHINFO_EXTENSION);
-        $unique_filename = 'msg_' . uniqid() . '_' . time() . '.' . $file_extension;
-        $target_path = $upload_dir . $unique_filename;
+        $fileName = bin2hex(random_bytes(16)) . '.' . $allowedTypes[$mimeType];
+        $targetPath = $uploadDir . $fileName;
 
-        // Move uploaded file
-        if (move_uploaded_file($file['tmp_name'], $target_path)) {
-            // Store relative path in database
-            $image_path = 'uploads/' . $unique_filename;
-        } else {
-            ob_clean();
-            echo json_encode([
-                'success' => false,
-                'message' => 'Failed to upload image. Please check directory permissions.'
-            ]);
-            exit;
+        if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
+            throw new Exception('Unable to save image.');
         }
+
+        // Relative path shared by Admin, Customer, and Rider.
+        $imagePath = '../uploads/messages/' . $fileName;
     }
 
-    // Insert message into database
-    $sql = "INSERT INTO messages (sender_id, receiver_id, message, image_path, created_at, is_read) 
-            VALUES (:sender_id, :receiver_id, :message, :image_path, NOW(), 0)";
-    
+    // Insert using authenticated sender ID.
+    $sql = "
+        INSERT INTO messages
+            (sender_id, receiver_id, message, image_path, created_at, is_read)
+        VALUES
+            (:sender_id, :receiver_id, :message, :image_path, NOW(), 0)
+    ";
+
     $stmt = $db->prepare($sql);
-    $result = $stmt->execute([
-        ':sender_id' => $sender_id,
-        ':receiver_id' => $receiver_id,
+
+    $stmt->execute([
+        ':sender_id' => $senderId,
+        ':receiver_id' => $receiverId,
         ':message' => $message,
-        ':image_path' => $image_path
+        ':image_path' => $imagePath
     ]);
 
-    if ($result) {
-        $message_id = $db->lastInsertId();
-        
-        ob_clean();
-        echo json_encode([
-            'success' => true,
-            'message' => 'Message sent successfully',
-            'message_id' => (int)$message_id,
-            'image_path' => $image_path,
-            'created_at' => date('Y-m-d H:i:s')
-        ], JSON_THROW_ON_ERROR);
-    } else {
-        // If database insert failed but image was uploaded, delete the image
-        if ($image_path && file_exists($upload_dir . basename($image_path))) {
-            unlink($upload_dir . basename($image_path));
+    $messageId = (int) $db->lastInsertId();
+
+    ob_clean();
+
+    echo json_encode([
+        'success' => true,
+        'message' => 'Message sent successfully.',
+        'message_id' => $messageId,
+        'image_path' => $imagePath,
+        'created_at' => date('Y-m-d H:i:s')
+    ]);
+
+} catch (Throwable $e) {
+    // Remove uploaded image if database insertion or another step fails.
+    if ($imagePath !== null && $uploadDir !== null) {
+        $fileToDelete = $uploadDir . basename($imagePath);
+
+        if (is_file($fileToDelete)) {
+            unlink($fileToDelete);
         }
-        
-        ob_clean();
-        echo json_encode([
-            'success' => false,
-            'message' => 'Failed to save message to database'
-        ]);
     }
 
-} catch (PDOException $e) {
-    // If error occurs and image was uploaded, clean up
-    if (isset($image_path) && isset($upload_dir)) {
-        $file_to_delete = $upload_dir . basename($image_path);
-        if (file_exists($file_to_delete)) {
-            unlink($file_to_delete);
-        }
-    }
-    
     ob_clean();
-    http_response_code(500);
+
+    if (http_response_code() < 400) {
+        http_response_code(500);
+    }
+
     echo json_encode([
         'success' => false,
-        'error' => 'Database error',
-        'message' => $e->getMessage()
-    ]);
-} catch (Exception $e) {
-    // If error occurs and image was uploaded, clean up
-    if (isset($image_path) && isset($upload_dir)) {
-        $file_to_delete = $upload_dir . basename($image_path);
-        if (file_exists($file_to_delete)) {
-            unlink($file_to_delete);
-        }
-    }
-    
-    ob_clean();
-    http_response_code(500);
-    echo json_encode([
-        'success' => false,
-        'error' => 'Server error',
         'message' => $e->getMessage()
     ]);
 }

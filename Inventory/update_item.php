@@ -1,15 +1,33 @@
 <?php
 require_once '../Database/db_connection.php';
+header('Content-Type: application/json');
+
 $database = new Database();
 $conn = $database->getConnect();
 
 if (isset($_POST['item_id'])) {
     $id = $_POST['item_id'];
     $name = $_POST['item_name'];
-    $price = $_POST['price'];
+    $price = $_POST['price'] ?? null;
+
+    // ✅ Price validation
+    if ($price === null || !is_numeric($price) || (float)$price < 0) {
+        echo json_encode(["success" => false, "message" => "Price must be a non-negative number."]);
+        exit;
+    }
+    $price = (float)$price;
 
     // Quantity may not be sent for gallons
     $qty = isset($_POST['quantity']) ? $_POST['quantity'] : null;
+
+    // ✅ Quantity validation (only if sent)
+    if ($qty !== null) {
+        if (!is_numeric($qty) || (int)$qty < 0) {
+            echo json_encode(["success" => false, "message" => "Quantity cannot be negative."]);
+            exit;
+        }
+        $qty = (int)$qty;
+    }
 
     // For Sale toggle (0 or 1)
     $for_sale = isset($_POST['for_sale']) ? $_POST['for_sale'] : 0;
@@ -36,9 +54,11 @@ if (isset($_POST['item_id'])) {
     }
 
     if ($stmt->execute()) {
-        echo "Item updated successfully!";
+        echo json_encode(["success" => true, "message" => "Item updated successfully!"]);
     } else {
-        echo "Error updating item.";
+        echo json_encode(["success" => false, "message" => "Error updating item."]);
     }
+} else {
+    echo json_encode(["success" => false, "message" => "Invalid request."]);
 }
 ?>

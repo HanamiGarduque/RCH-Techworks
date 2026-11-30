@@ -23,11 +23,25 @@ try {
     $for_sale = isset($_POST['for_sale']) ? 1 : 0;
     $image = $_FILES['item_image'] ?? null;
 
-    // Validate
-    if (!$category || !$item_name || !$price || $quantity === '' || !$image) {
+        // Validate
+    if (!$category || !$item_name || $price === '' || $quantity === '' || !$image) {
         echo json_encode(["success" => false, "message" => "All fields are required."]);
         exit;
     }
+
+    // ✅ Price validation
+    if (!is_numeric($price) || (float)$price < 0) {
+        echo json_encode(["success" => false, "message" => "Price must be a non-negative number."]);
+        exit;
+    }
+    $price = (float)$price;
+
+    // ✅ Quantity validation
+    if (!is_numeric($quantity) || (int)$quantity < 0) {
+        echo json_encode(["success" => false, "message" => "Quantity cannot be negative."]);
+        exit;
+    }
+    $quantity = (int)$quantity;
 
     // Handle file upload
     $targetDir = '../Assets/';
