@@ -25,7 +25,7 @@ if (file_exists($__envFile)) {
 // =====================================
 function sendEmail($toEmail, $toName, $subject, $htmlContent, $attachmentPath = null)
 {
-    // ... keep everything below EXACTLY as you have it now ...
+    
 $apiKey = getenv('BREVO_API_KEY') ?: ($_ENV['BREVO_API_KEY'] ?? '');
 if (!$apiKey) {
     error_log('BREVO_API_KEY not set');

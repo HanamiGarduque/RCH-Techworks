@@ -934,3 +934,6 @@
 2026-11-30 16:19:10 | ROLE_MISMATCH required=rider | URI=/Tin_RCH-Techworks/Messaging/rider_messages.php | SID=ap21uoerc1shgp57e98h4c777m | has_id=yes | role=admin | LAST_ACTIVITY=1796051950 | idle=0s | gc_maxlifetime=28800 | cookie_lifetime=28800
 2026-11-30 16:19:12 | ROLE_MISMATCH required=customer | URI=/Tin_RCH-Techworks/Messaging/cust_messages.php | SID=ap21uoerc1shgp57e98h4c777m | has_id=yes | role=admin | LAST_ACTIVITY=1796051952 | idle=0s | gc_maxlifetime=28800 | cookie_lifetime=28800
 >>>>>>> 52d54ee (Fixed updating inventory, pricing, and messaging directory.)
+2026-12-01 17:41:18 | NOT_LOGGED_IN | URI=/Tin_RCH-Techworks/Messaging/cust_messages.php | SID=eu87vrsoqul783pr2r1fnvvmn9 | has_id=no | role=none | LAST_ACTIVITY=1796143278 | idle=0s | gc_maxlifetime=28800 | cookie_lifetime=28800
+2026-12-01 20:23:03 | ROLE_MISMATCH required=customer | URI=/Tin_RCH-Techworks/Notification/mark_notification.php | SID=gki5pgeec5h1n9gmsi1ubl1io1 | has_id=yes | role=rider | LAST_ACTIVITY=1796152983 | idle=0s | gc_maxlifetime=28800 | cookie_lifetime=28800
+2026-12-01 20:28:46 | ROLE_MISMATCH required=customer | URI=/Tin_RCH-Techworks/Notification/mark_all_read.php | SID=gki5pgeec5h1n9gmsi1ubl1io1 | has_id=yes | role=rider | LAST_ACTIVITY=1796153326 | idle=0s | gc_maxlifetime=28800 | cookie_lifetime=28800

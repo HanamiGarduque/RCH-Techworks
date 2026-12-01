@@ -79,23 +79,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             echo json_encode(['success' => true, 'message' => 'Profile updated successfully']);
             exit();
-        } elseif ($action === 'change_password') {
-            $old_password = $_POST['old_password'];
-            $new_password = $_POST['new_password'];
+        }  elseif ($action === 'change_password') {
+            $old_password = $_POST['old_password'] ?? '';
+            $new_password = $_POST['new_password'] ?? '';
 
-            // Verify old password
-            if (!password_verify($old_password, $user['password_hash'])) {
+            // Verify old password (SHA-256, same as signup/login/reset)
+            if (!hash_equals($user['password_hash'], hash('sha256', $old_password))) {
                 echo json_encode(['success' => false, 'message' => 'Incorrect old password']);
                 exit();
             }
 
-            $new_hash = password_hash($new_password, PASSWORD_DEFAULT);
+            $new_hash = hash('sha256', $new_password);
 
             $stmt = $db->prepare("UPDATE users SET password_hash = ?, updated_at = NOW() WHERE user_id = ?");
             $stmt->execute([$new_hash, $user_id]);
 
             echo json_encode(['success' => true, 'message' => 'Password changed successfully']);
             exit();
+            
         } elseif ($action === 'update_location') {
             $latitude = floatval($_POST['latitude']);
             $longitude = floatval($_POST['longitude']);
