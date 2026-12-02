@@ -42,14 +42,25 @@ if ($lat_f == 0 && $lng_f == 0) {
 }
 
 try {
-    // 1. Keep old table (for customer location / history)
+    // 1. History table (kept)
     $stmt = $conn->prepare("INSERT INTO loc_history (user_id, latitude, longitude, created_at) VALUES (:uid, :lat, :lng, NOW())");
-    $stmt->execute([':uid' => $use_user_id, ':lat' => $lat, ':lng' => $lng]);
+    $stmt->execute([':uid' => $use_user_id, ':lat' => $lat_f, ':lng' => $lng_f]);
 
-    // 2. Also write to per-order table so admin/customer can read by order_id
+    // 2. Per-order history (kept)
     if ($order_id > 0) {
         $stmt2 = $conn->prepare("INSERT INTO rider_location_history (order_id, latitude, longitude, timestamp) VALUES (:oid, :lat, :lng, NOW())");
-        $stmt2->execute([':oid' => $order_id, ':lat' => $lat, ':lng' => $lng]);
+        $stmt2->execute([':oid' => $order_id, ':lat' => $lat_f, ':lng' => $lng_f]);
+    }
+
+    // 3. LIVE position in map_location - what Admin / Customer pages read
+    $chk = $conn->prepare("SELECT loc_id FROM map_location WHERE user_id = :uid LIMIT 1");
+    $chk->execute([':uid' => $use_user_id]);
+    if ($chk->fetch()) {
+        $upd = $conn->prepare("UPDATE map_location SET latitude = :lat, longitude = :lng, updated_at = NOW() WHERE user_id = :uid");
+        $upd->execute([':lat' => $lat_f, ':lng' => $lng_f, ':uid' => $use_user_id]);
+    } else {
+        $ins = $conn->prepare("INSERT INTO map_location (user_id, latitude, longitude, created_at, updated_at) VALUES (:uid, :lat, :lng, NOW(), NOW())");
+        $ins->execute([':uid' => $use_user_id, ':lat' => $lat_f, ':lng' => $lng_f]);
     }
 
     echo json_encode(['success' => true, 'latitude' => $lat_f, 'longitude' => $lng_f]);
