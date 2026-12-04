@@ -60,40 +60,21 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
         if ($_GET['action'] === 'rider_location') {
             if (empty($o['rider_id'])) { echo json_encode(['success' => false, 'error' => 'No rider assigned']); exit; }
             $loc = null;
-            // FIX 1: map_location FIRST - this is what Location/update_rider_location.php now writes
+            // 1) map_location FIRST - this is what Location/update_rider_location.php writes
             try {
                 $r = $conn->prepare("SELECT latitude, longitude, updated_at AS created_at FROM map_location WHERE user_id = :uid ORDER BY updated_at DESC LIMIT 1");
                 $r->execute([':uid' => $o['rider_id']]);
                 $loc = $r->fetch(PDO::FETCH_ASSOC);
             } catch (Exception $e) { $loc = null; }
-            // FIXED: Removed rider_location_history - table does NOT exist in DB
-            // 2nd: loc_history fallback - FIXED columns: rider_id + recorded_at
+            // 2) loc_history fallback - columns: rider_id + recorded_at
             if (!$loc || $loc['latitude'] === null) {
                 try {
                     $l = $conn->prepare("SELECT latitude, longitude, recorded_at AS created_at FROM loc_history WHERE rider_id = :uid ORDER BY recorded_at DESC LIMIT 1");
                     $l->execute([':uid' => $o['rider_id']]);
                     $loc = $l->fetch(PDO::FETCH_ASSOC);
                 } catch (Exception $e) { $loc = null; }
-            $sources = [
-                ['map_location',            "SELECT latitude, longitude, updated_at AS created_at FROM map_location WHERE user_id = :id ORDER BY updated_at DESC LIMIT 1", $o['rider_id']],
-                ['rider_location_history',  "SELECT latitude, longitude, timestamp AS created_at FROM rider_location_history WHERE order_id = :id ORDER BY timestamp DESC LIMIT 1", $o['refill_id']],
-                ['loc_history',             "SELECT latitude, longitude, created_at FROM loc_history WHERE user_id = :id ORDER BY created_at DESC LIMIT 1", $o['rider_id']],
-            ];
-            foreach ($sources as [$src, $sql, $idVal]) {
-                try {
-                    $r = $conn->prepare($sql);
-                    $r->execute([':id' => $idVal]);
-                    $row = $r->fetch(PDO::FETCH_ASSOC);
-                    if ($row && $row['latitude'] !== null && $row['longitude'] !== null && !empty($row['created_at'])) {
-                        // keep whichever source has the NEWEST timestamp
-                        if (!$loc || strtotime($row['created_at']) > strtotime($loc['created_at'])) {
-                            $loc = $row;
-                        }
-                    }
-                } catch (Exception $e) { /* table may not exist, skip */ }
             }
             // NO LIPA CHECK FOR RIDER - rider can be in San Jose / anywhere
-            
             if ($loc && $loc['latitude'] !== null) {
                 $age = time() - strtotime($loc['created_at']);
                 echo json_encode(['success' => true, 'status' => 'real_time', 'latitude' => (float)$loc['latitude'], 'longitude' => (float)$loc['longitude'], 'timestamp' => $loc['created_at'], 'is_recent' => $age <= 60, 'age_seconds' => $age]);
