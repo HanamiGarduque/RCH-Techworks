@@ -235,9 +235,24 @@ $address_parts = explode(', ', $user['address']);
         }
 
         #map {
-            height: 400px;
-            border-radius: 12px;
+            height: 460px;
             z-index: 1;
+        }
+
+        .pin-icon {
+            transition: transform 0.15s ease;
+        }
+
+        .pin-lifted .pin-icon {
+            transform: translateY(-10px);
+        }
+
+        .pin-shadow {
+            width: 14px;
+            height: 5px;
+            background: rgba(0, 0, 0, 0.25);
+            border-radius: 50%;
+            margin: -4px auto 0;
         }
 
         #viewMap {
@@ -579,38 +594,65 @@ $address_parts = explode(', ', $user['address']);
 
             <!-- MAP LOCATION MODAL -->
             <div id="mapModal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-                <div class="bg-white w-full max-w-3xl rounded-2xl p-8 shadow-2xl">
-                    <div class="flex items-center justify-between mb-6">
-                        <h3 class="text-2xl font-bold text-gray-800 flex items-center gap-2">
-                            <i class="bi bi-pin-map text-indigo-600"></i> Pin Your Location
+                <div class="bg-white w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden">
+
+                    <!-- Header -->
+                    <div class="flex items-center justify-between px-6 py-4 border-b">
+                        <h3 class="text-xl font-bold text-gray-800 flex items-center gap-2">
+                            <i class="bi bi-pin-map text-indigo-600"></i> Edit Location
                         </h3>
                         <button onclick="closeMapModal()" class="text-gray-400 hover:text-gray-600 text-2xl">
                             <i class="bi bi-x-lg"></i>
                         </button>
                     </div>
 
-                    <p class="text-gray-600 mb-2">Click on the map to pin your exact delivery location</p>
-                    <p class="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4">We only deliver in Lipa City. Please pin inside Lipa City only.</p>
+                    <!-- Map + overlays -->
+                    <div class="relative">
+                        <div id="map"></div>
 
-                    <div id="map"></div>
+                        <!-- Address card -->
+                        <div class="absolute top-3 left-3 right-3 z-[1000] bg-white rounded-xl shadow-lg px-4 py-3">
+                            <p class="text-xs text-gray-400">Your Address Input</p>
+                            <p id="pinAddress" class="font-medium text-gray-800 text-sm md:text-base">Move the map to set your location</p>
+                        </div>
 
-                    <div class="mt-4 bg-blue-50 rounded-lg p-4">
-                        <p class="text-sm text-gray-700">
-                            <span class="font-semibold">Selected Location:</span>
-                            <span id="selectedCoords">Click on the map to select</span>
-                        </p>
+                        <!-- Fixed center pin -->
+                        <div id="centerPin" class="absolute left-1/2 top-1/2 z-[1000] pointer-events-none flex flex-col items-center"
+                            style="transform: translate(-50%, -100%);">
+                            <div class="bg-indigo-600 text-white text-sm font-medium rounded-full px-4 py-2 shadow-lg whitespace-nowrap mb-1">
+                                Your delivery location is here
+                            </div>
+                            <i class="bi bi-geo-alt-fill pin-icon text-indigo-600 text-5xl leading-none drop-shadow"></i>
+                            <div class="pin-shadow"></div>
+                        </div>
+
+                        <!-- Use my location (GPS) -->
+                        <button id="gpsBtn" type="button" onclick="useMyLocation()" title="Use my current location"
+                            class="absolute bottom-4 right-4 z-[1000] w-12 h-12 bg-white rounded-full shadow-lg flex items-center justify-center text-indigo-600 hover:bg-gray-50 transition">
+                            <i class="bi bi-crosshair text-2xl"></i>
+                        </button>
                     </div>
 
-                    <div class="flex gap-3 mt-6">
-                        <button onclick="closeMapModal()"
-                            class="flex-1 py-3 bg-gray-600 text-white rounded-lg font-semibold hover:bg-gray-700 transition">
-                            <i class="bi bi-x-circle"></i> Cancel
-                        </button>
+                    <!-- Footer -->
+                    <div class="px-6 py-4">
+                        <p id="pinStatus" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-3">
+                            We only deliver in Lipa City. Drag the map to place the pin, or tap the <i class="bi bi-crosshair"></i> button to use your current location.
+                        </p>
+                        <p class="text-xs text-gray-500 mb-4">
+                            <span class="font-semibold">Coordinates:</span>
+                            <span id="selectedCoords">-</span>
+                        </p>
 
-                        <button onclick="saveLocation()"
-                            class="flex-1 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 transition">
-                            <i class="bi bi-check-circle"></i> Save Location
-                        </button>
+                        <div class="flex gap-3">
+                            <button onclick="closeMapModal()"
+                                class="flex-1 py-3 bg-gray-600 text-white rounded-lg font-semibold hover:bg-gray-700 transition">
+                                <i class="bi bi-x-circle"></i> Cancel
+                            </button>
+                            <button id="confirmLocBtn" onclick="saveLocation()" disabled
+                                class="flex-1 py-3 bg-indigo-600 text-white rounded-lg font-semibold hover:bg-indigo-700 transition opacity-50 cursor-not-allowed">
+                                <i class="bi bi-check-circle"></i> Confirm
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -639,7 +681,56 @@ $address_parts = explode(', ', $user['address']);
             selectedLat = null;
             selectedLng = null;
         }
+        // ===== GEOCODING (OpenStreetMap Nominatim) =====
+        const currentAddress = {
+            house:    <?= json_encode(trim($address_parts[0] ?? '')) ?>,
+            street:   <?= json_encode(trim($address_parts[1] ?? '')) ?>,
+            barangay: <?= json_encode(trim($address_parts[2] ?? '')) ?>
+        };
 
+        // Pin -> address parts
+        async function reverseGeocode(lat, lng) {
+            try {
+                const res = await fetch(
+                    `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&accept-language=en&lat=${lat}&lon=${lng}`
+                );
+                const data = await res.json();
+                const a = data.address || {};
+                return {
+                    house:    a.house_number || '',
+                    street:   a.road || a.pedestrian || a.residential || '',
+                    barangay: a.suburb || a.village || a.neighbourhood || a.quarter || a.city_district || '',
+                    city:     a.city || a.town || a.municipality || ''
+                };
+            } catch (e) {
+                return null;
+            }
+        }
+
+        // Address -> pin (tries the most specific query first, then falls back)
+        async function forwardGeocode(house, street, barangay) {
+            const queries = [
+                [house, street, barangay].filter(Boolean).join(', '),
+                [street, barangay].filter(Boolean).join(', '),
+                barangay
+            ].filter(q => q);
+
+            for (const q of queries) {
+                try {
+                    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ph` +
+                        `&viewbox=${LIPA_MIN_LNG},${LIPA_MAX_LAT},${LIPA_MAX_LNG},${LIPA_MIN_LAT}&bounded=1` +
+                        `&q=${encodeURIComponent(q + ', Lipa City, Batangas')}`;
+                    const res = await fetch(url);
+                    const data = await res.json();
+                    if (data.length) {
+                        const lat = parseFloat(data[0].lat), lng = parseFloat(data[0].lon);
+                        if (isInLipa(lat, lng)) return { lat, lng };
+                    }
+                } catch (e) { /* try next query */ }
+                await new Promise(r => setTimeout(r, 1100)); // Nominatim limit: 1 request/second
+            }
+            return null;
+        }
         // Initialize view map
         function initViewMap() {
             if (viewMap) {
@@ -699,127 +790,205 @@ $address_parts = explode(', ', $user['address']);
             document.getElementById("matchMessage").textContent = "";
         }
 
-        // Map Modal Functions
+        // ===== EDIT LOCATION (Shopee-style) =====
+        let pinLat = null, pinLng = null, pinGeo = null, pinValid = false;
+        let geoTimer = null, geoReq = 0;
+        let gpsCircle = null;
+
         function openMapModal() {
             document.getElementById("mapModal").classList.remove("hidden");
-            setTimeout(() => {
-                initMap();
-            }, 100);
+            setTimeout(initMap, 100);
         }
 
         function closeMapModal() {
             document.getElementById("mapModal").classList.add("hidden");
+            clearTimeout(geoTimer);
+        }
+
+        function setConfirmEnabled(enabled) {
+            const btn = document.getElementById('confirmLocBtn');
+            btn.disabled = !enabled;
+            btn.classList.toggle('opacity-50', !enabled);
+            btn.classList.toggle('cursor-not-allowed', !enabled);
+            pinValid = enabled;
+        }
+
+        function setStatus(type, html) {
+            const el = document.getElementById('pinStatus');
+            const styles = {
+                info:  'text-amber-700 bg-amber-50 border-amber-200',
+                error: 'text-red-700 bg-red-50 border-red-200',
+                ok:    'text-green-700 bg-green-50 border-green-200'
+            };
+            el.className = 'text-xs border rounded-lg p-3 mb-3 ' + styles[type];
+            el.innerHTML = html;
         }
 
         function initMap() {
-            if (map) {
-                map.remove();
-            }
+            if (map) map.remove();
+            gpsCircle = null;
 
-            const defaultLat = selectedLat || LIPA_CENTER_LAT;
-            const defaultLng = selectedLng || LIPA_CENTER_LNG;
+            const startLat = selectedLat || LIPA_CENTER_LAT;
+            const startLng = selectedLng || LIPA_CENTER_LNG;
 
             map = L.map('map', {
                 maxBounds: L.latLngBounds([LIPA_MIN_LAT, LIPA_MIN_LNG], [LIPA_MAX_LAT, LIPA_MAX_LNG]),
                 maxBoundsViscosity: 1.0,
-                minZoom: 11
-            }).setView([defaultLat, defaultLng], 15);
+                minZoom: 12,
+                zoomControl: false
+            }).setView([startLat, startLng], 17);
+
+            L.control.zoom({ position: 'bottomleft' }).addTo(map);
 
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                attribution: '© OpenStreetMap contributors'
+                attribution: '© OpenStreetMap contributors',
+                maxZoom: 19
             }).addTo(map);
 
-            if (selectedLat && selectedLng) {
-                marker = L.marker([selectedLat, selectedLng]).addTo(map);
-                document.getElementById('selectedCoords').textContent =
-                    `${selectedLat.toFixed(6)}, ${selectedLng.toFixed(6)}`;
-            }
-
-            map.on('click', function(e) {
-                // LIPA ONLY: block click outside Lipa
-                if (!isInLipa(e.latlng.lat, e.latlng.lng)) {
-                    Swal.fire({
-                        icon: 'warning',
-                        title: 'Outside Lipa City',
-                        text: 'We only deliver in Lipa City',
-                        confirmButtonColor: '#6366f1'
-                    });
-                    return;
-                }
-                selectedLat = e.latlng.lat;
-                selectedLng = e.latlng.lng;
-
-                if (marker) {
-                    marker.setLatLng([selectedLat, selectedLng]);
-                } else {
-                    marker = L.marker([selectedLat, selectedLng]).addTo(map);
-                }
-
-                document.getElementById('selectedCoords').textContent =
-                    `${selectedLat.toFixed(6)}, ${selectedLng.toFixed(6)}`;
+            // Lift the pin while dragging, drop it when released
+            map.on('movestart', () => document.getElementById('centerPin').classList.add('pin-lifted'));
+            map.on('moveend', () => {
+                document.getElementById('centerPin').classList.remove('pin-lifted');
+                onMapMoved();
             });
+
+            setConfirmEnabled(false);
+            onMapMoved();
+
+            // No saved pin yet: try GPS right away (silent if denied)
+            if (!selectedLat || !selectedLng) {
+                useMyLocation(true);
+            }
         }
 
-        function saveLocation() {
-            if (!selectedLat || !selectedLng) {
-                Swal.fire({
-                    icon: 'warning',
-                    title: 'No Location Selected',
-                    text: 'Please click on the map to select your location',
-                    confirmButtonColor: '#6366f1'
-                });
+        // Called every time the map stops moving: the pin is always at the map center
+        function onMapMoved() {
+            const c = map.getCenter();
+            pinLat = c.lat;
+            pinLng = c.lng;
+            pinGeo = null;
+
+            document.getElementById('selectedCoords').textContent = `${pinLat.toFixed(6)}, ${pinLng.toFixed(6)}`;
+
+            if (!isInLipa(pinLat, pinLng)) {
+                showOutsideLipa();
                 return;
             }
 
-            // LIPA ONLY: block save outside Lipa
-            if (!isInLipa(selectedLat, selectedLng)) {
-                Swal.fire({
-                    icon: 'warning',
-                    title: 'Outside Lipa City',
-                    text: 'We only deliver in Lipa City',
-                    confirmButtonColor: '#6366f1'
-                });
+            setConfirmEnabled(false);
+            document.getElementById('pinAddress').textContent = 'Finding address...';
+            setStatus('info', 'We only deliver in Lipa City. Drag the map to place the pin, or tap the <i class="bi bi-crosshair"></i> button to use your current location.');
+
+            clearTimeout(geoTimer);
+            const myReq = ++geoReq; // ignore stale responses
+
+            // Debounced: Nominatim allows about 1 request per second
+            geoTimer = setTimeout(async () => {
+                const geo = await reverseGeocode(pinLat, pinLng);
+                if (myReq !== geoReq) return;
+
+                // OSM says this point belongs to another city
+                if (geo && geo.city && !/lipa/i.test(geo.city)) {
+                    showOutsideLipa();
+                    return;
+                }
+
+                pinGeo = geo;
+                const parts = geo ? [geo.house, geo.street, geo.barangay].filter(Boolean) : [];
+                parts.push('Lipa City', 'Batangas');
+                document.getElementById('pinAddress').textContent =
+                    (geo && (geo.street || geo.barangay)) ? parts.join(', ') : 'Pinned location in Lipa City, Batangas';
+
+                setStatus('ok', '<i class="bi bi-check-circle"></i> Location is within Lipa City. Press Confirm to save.');
+                setConfirmEnabled(true);
+            }, 700);
+        }
+
+        function showOutsideLipa() {
+            geoReq++; // cancel pending lookups
+            clearTimeout(geoTimer);
+            pinGeo = null;
+            document.getElementById('pinAddress').textContent = 'Outside Lipa City';
+            setStatus('error', '<i class="bi bi-exclamation-triangle"></i> We only deliver in Lipa City. Please move the pin inside Lipa City.');
+            setConfirmEnabled(false);
+        }
+
+        // GPS / live location button
+        function useMyLocation(silent = false) {
+            if (!navigator.geolocation) {
+                if (!silent) Swal.fire({ icon: 'error', title: 'Not supported',
+                    text: 'Your browser does not support GPS location.', confirmButtonColor: '#6366f1' });
                 return;
             }
 
+            const icon = document.querySelector('#gpsBtn i');
+            icon.className = 'bi bi-arrow-repeat text-2xl animate-spin';
+
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    icon.className = 'bi bi-crosshair text-2xl';
+                    const { latitude, longitude, accuracy } = pos.coords;
+
+                    if (!isInLipa(latitude, longitude)) {
+                        Swal.fire({ icon: 'warning', title: 'Outside Lipa City',
+                            text: 'Your current location is outside Lipa City. We only deliver in Lipa City.',
+                            confirmButtonColor: '#6366f1' });
+                        return;
+                    }
+
+                    // Show GPS accuracy ring, then fly there (moveend triggers the address lookup)
+                    if (gpsCircle) map.removeLayer(gpsCircle);
+                    gpsCircle = L.circle([latitude, longitude], {
+                        radius: accuracy, color: '#6366f1', weight: 1, fillOpacity: 0.1
+                    }).addTo(map);
+
+                    map.flyTo([latitude, longitude], 18);
+                },
+                (err) => {
+                    icon.className = 'bi bi-crosshair text-2xl';
+                    if (silent) return;
+                    const msgs = {
+                        1: 'Location permission was denied. Please allow location access in your browser settings.',
+                        2: 'Your location is unavailable. Please check that GPS or Wi-Fi is turned on.',
+                        3: 'Getting your location timed out. Please try again.'
+                    };
+                    Swal.fire({ icon: 'error', title: 'Cannot get location',
+                        text: msgs[err.code] || 'Could not get your location.', confirmButtonColor: '#6366f1' });
+                },
+                { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+            );
+        }
+
+        async function saveLocation() {
+            if (!pinValid || pinLat === null || !isInLipa(pinLat, pinLng)) return;
+
+            Swal.fire({ title: 'Saving location...', text: 'Updating your address too',
+                allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+
+            const geo = pinGeo;
             const formData = new FormData();
             formData.append('action', 'update_location');
-            formData.append('latitude', selectedLat);
-            formData.append('longitude', selectedLng);
+            formData.append('latitude', pinLat);
+            formData.append('longitude', pinLng);
+            formData.append('house_no', (geo && geo.house)    || currentAddress.house);
+            formData.append('street',   (geo && geo.street)   || currentAddress.street);
+            formData.append('barangay', (geo && geo.barangay) || currentAddress.barangay);
 
-            fetch('profile.php', {
-                    method: 'POST',
-                    body: formData
-                })
-                .then(response => response.json())
-                .then(data => {
-                    if (data.success) {
-                        Swal.fire({
-                            icon: 'success',
-                            title: 'Location Saved!',
-                            text: data.message,
-                            confirmButtonColor: '#6366f1'
-                        }).then(() => {
-                            closeMapModal();
-                            location.reload();
-                        });
-                    } else {
-                        Swal.fire({
-                            icon: 'error',
-                            title: 'Error',
-                            text: data.message,
-                            confirmButtonColor: '#6366f1'
-                        });
-                    }
-                })
-                .catch(error => {
-                    Swal.fire({
-                        icon: 'error',
-                        title: 'Error',
-                        text: 'An error occurred. Please try again.',
-                        confirmButtonColor: '#6366f1'
-                    });
-                });
+            try {
+                const response = await fetch('profile.php', { method: 'POST', body: formData });
+                const data = await response.json();
+                if (data.success) {
+                    await Swal.fire({ icon: 'success', title: 'Location Saved!',
+                        text: data.message, confirmButtonColor: '#6366f1' });
+                    closeMapModal();
+                    location.reload();
+                } else {
+                    Swal.fire({ icon: 'error', title: 'Error', text: data.message, confirmButtonColor: '#6366f1' });
+                }
+            } catch (error) {
+                Swal.fire({ icon: 'error', title: 'Error',
+                    text: 'An error occurred. Please try again.', confirmButtonColor: '#6366f1' });
+            }
         }
 
         // Toggle password visibility

@@ -2,6 +2,7 @@
     require_once __DIR__ . '/../session.php';
     redirectIfRoleMismatch('rider');
     require_once '../Database/db_connection.php';
+    require_once __DIR__ . '/../Admin/includes/station.php';
 
     $database = new Database();
     $db = $database->getConnect();
@@ -173,7 +174,7 @@
 let lastRouteFrom = null;
 let lastRouteTo = null;
         let riderPos = null, riderPosValid = false, customerPos = null, customerResolved = false, firstFitDone = false;
-        const STATION = { lat: 13.9411, lng: 121.1628 };
+        const STATION = { lat: <?= json_encode((float)$STATION_LAT) ?>, lng: <?= json_encode((float)$STATION_LNG) ?> };
 
         // ===== LIPA ONLY - CUSTOMER ONLY, NOT RIDER =====
         // Rider GPS is allowed anywhere (San Jose, Tanauan, etc.)
@@ -336,10 +337,13 @@ let lastRouteTo = null;
             function send(lat, lng, accuracy) {
                 if (!refillId || !isActiveStatus()) return;
                 if (!isPlausibleRiderPos({ lat, lng })) { console.warn('Not sending implausible GPS to server'); return; }
-                fetch('../Location/update_rider_location.php', {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ order_id: refillId, latitude: lat, longitude: lng, accuracy: accuracy || 0 })
-                }).catch(e => console.error(e));
+                fetch('update_rider_location.php', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_id: refillId, latitude: lat, longitude: lng, accuracy: accuracy || 0 })
+            })
+            .then(r => r.text())
+            .then(t => { try { const d = JSON.parse(t); console.log(d.success ? 'GPS saved' : 'GPS save FAILED', d); } catch (e) { console.error('GPS save: not JSON', t.substring(0, 200)); } })
+            .catch(e => console.error('GPS save error', e));
             }
 
             navigator.geolocation.watchPosition(pos => {

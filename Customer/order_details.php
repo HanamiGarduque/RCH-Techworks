@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../session.php';
 redirectIfRoleMismatch('customer');
 require_once '../Database/db_connection.php';
+require_once __DIR__ . '/../Admin/includes/station.php';
 
 $db = new Database();
 $conn = $db->getConnect();
@@ -73,6 +74,23 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
                     $l->execute([':uid' => $o['rider_id']]);
                     $loc = $l->fetch(PDO::FETCH_ASSOC);
                 } catch (Exception $e) { $loc = null; }
+            $sources = [
+                ['map_location',            "SELECT latitude, longitude, updated_at AS created_at FROM map_location WHERE user_id = :id ORDER BY updated_at DESC LIMIT 1", $o['rider_id']],
+                ['rider_location_history',  "SELECT latitude, longitude, timestamp AS created_at FROM rider_location_history WHERE order_id = :id ORDER BY timestamp DESC LIMIT 1", $o['refill_id']],
+                ['loc_history',             "SELECT latitude, longitude, created_at FROM loc_history WHERE user_id = :id ORDER BY created_at DESC LIMIT 1", $o['rider_id']],
+            ];
+            foreach ($sources as [$src, $sql, $idVal]) {
+                try {
+                    $r = $conn->prepare($sql);
+                    $r->execute([':id' => $idVal]);
+                    $row = $r->fetch(PDO::FETCH_ASSOC);
+                    if ($row && $row['latitude'] !== null && $row['longitude'] !== null && !empty($row['created_at'])) {
+                        // keep whichever source has the NEWEST timestamp
+                        if (!$loc || strtotime($row['created_at']) > strtotime($loc['created_at'])) {
+                            $loc = $row;
+                        }
+                    }
+                } catch (Exception $e) { /* table may not exist, skip */ }
             }
             // NO LIPA CHECK FOR RIDER - rider can be in San Jose / anywhere
             
@@ -86,25 +104,13 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
         }
 
         // ---------- customer_location ----------
-        // 1) EXACT PIN on this order - must be in Lipa
-        if ($wrLatCol && $wrLngCol) {
-            $p = $conn->prepare("SELECT `$wrLatCol` AS lat, `$wrLngCol` AS lng FROM water_refills WHERE refill_id = :id LIMIT 1");
-            $p->execute([':id' => $o['refill_id']]);
-            $pin = $p->fetch(PDO::FETCH_ASSOC);
-            if ($pin && $pin['lat'] !== null && $pin['lng'] !== null && (float)$pin['lat'] != 0 && isInLipa($pin['lat'], $pin['lng'])) {
-                echo json_encode(['success' => true, 'status' => 'exact_pin', 'latitude' => (float)$pin['lat'], 'longitude' => (float)$pin['lng'], 'timestamp' => date('Y-m-d H:i:s'), 'is_recent' => true]);
-                exit;
-            }
-        }
-        // 2) EXACT PIN on customer profile - must be in Lipa
-        if ($userLatCol && $userLngCol) {
-            $p = $conn->prepare("SELECT `$userLatCol` AS lat, `$userLngCol` AS lng FROM users WHERE user_id = :uid LIMIT 1");
-            $p->execute([':uid' => $o['user_id']]);
-            $pin = $p->fetch(PDO::FETCH_ASSOC);
-            if ($pin && $pin['lat'] !== null && $pin['lng'] !== null && (float)$pin['lat'] != 0 && isInLipa($pin['lat'], $pin['lng'])) {
-                echo json_encode(['success' => true, 'status' => 'exact_pin', 'latitude' => (float)$pin['lat'], 'longitude' => (float)$pin['lng'], 'timestamp' => date('Y-m-d H:i:s'), 'is_recent' => true]);
-                exit;
-            }
+        // 1) The pin the customer set in Customer/profile.php (map_location)
+        $p = $conn->prepare("SELECT latitude, longitude FROM map_location WHERE user_id = :uid ORDER BY updated_at DESC LIMIT 1");
+        $p->execute([':uid' => $o['user_id']]);
+        $pin = $p->fetch(PDO::FETCH_ASSOC);
+        if ($pin && $pin['latitude'] !== null && $pin['longitude'] !== null && (float)$pin['latitude'] != 0 && isInLipa($pin['latitude'], $pin['longitude'])) {
+            echo json_encode(['success' => true, 'status' => 'exact_pin', 'latitude' => (float)$pin['latitude'], 'longitude' => (float)$pin['longitude'], 'timestamp' => date('Y-m-d H:i:s'), 'is_recent' => true]);
+            exit;
         }
         // 3) GEOCODE - SIGN-UP address only, Lipa only
         $addr = getOrderDeliveryAddress($conn, $o['refill_id'], $o['user_id'], $wrAddrCol);
@@ -143,7 +149,7 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
             }
         }
         echo json_encode(['success' => false]);
-    } catch (Exception $e) {
+  } catch (Exception $e) {
         echo json_encode(['success' => false]);
     }
     exit;
@@ -187,10 +193,7 @@ if (!$order_number) { header("Location: my_orders.php"); exit; }
 try {
     $addrSelect = '';
     if ($wrAddrCol) $addrSelect = ", wr.`$wrAddrCol` AS order_delivery_address";
-    $pinSelect = '';
-    if ($wrLatCol && $wrLngCol) $pinSelect = ", wr.`$wrLatCol` AS customer_lat, wr.`$wrLngCol` AS customer_lng";
-    elseif ($userLatCol && $userLngCol) $pinSelect = ", u.`$userLatCol` AS customer_lat, u.`$userLngCol` AS customer_lng";
-    $stmt = $conn->prepare("SELECT wr.*, u.name as customer_name, u.phone_number as customer_phone, u.address as customer_address, rider.name as rider_name, rider.phone_number as rider_phone $addrSelect $pinSelect FROM water_refills wr INNER JOIN users u ON wr.user_id = u.user_id LEFT JOIN users rider ON wr.rider_id = rider.user_id WHERE wr.order_number = :order_number AND wr.user_id = :user_id");
+    $stmt = $conn->prepare("SELECT wr.*, u.name as customer_name, u.phone_number as customer_phone, u.address as customer_address, rider.name as rider_name, rider.phone_number as rider_phone, cml.latitude AS customer_lat, cml.longitude AS customer_lng $addrSelect FROM water_refills wr INNER JOIN users u ON wr.user_id = u.user_id LEFT JOIN users rider ON wr.rider_id = rider.user_id LEFT JOIN map_location cml ON cml.user_id = wr.user_id WHERE wr.order_number = :order_number AND wr.user_id = :user_id");
     $stmt->execute([':order_number' => $order_number, ':user_id' => $_SESSION['id']]);
     $orderData = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$orderData) { header("Location: my_orders.php"); exit; }
@@ -410,7 +413,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const customerAddress = <?= json_encode($deliveryAddress) ?>;
     const savedCustomerLat = <?= isset($orderData['customer_lat']) && $orderData['customer_lat'] !== null ? (float)$orderData['customer_lat'] : 'null' ?>;
     const savedCustomerLng = <?= isset($orderData['customer_lng']) && $orderData['customer_lng'] !== null ? (float)$orderData['customer_lng'] : 'null' ?>;
-    const STATION = { lat: 13.9411, lng: 121.1628 };
+    const STATION = { lat: <?= json_encode((float)$STATION_LAT) ?>, lng: <?= json_encode((float)$STATION_LNG) ?> };
+
     // ===== LIPA ONLY JS =====
     const LIPA_BOUNDS = L.latLngBounds([13.85, 121.05], [14.05, 121.28]);
     function isInLipaJS(lat, lng){ return lat >= 13.85 && lat <= 14.05 && lng >= 121.05 && lng <= 121.28; }

@@ -41,13 +41,9 @@ try {
             wr.order_status,
             wr.created_at,
             wr.delay_reason,
-            wr.customer_lat,
-            wr.customer_lng,
             u.name AS customer_name,
             u.phone_number AS customer_phone,
             u.address AS customer_address,
-            u.latitude AS user_latitude,
-            u.longitude AS user_longitude,
             ml.latitude AS customer_latitude,
             ml.longitude AS customer_longitude
         FROM water_refills wr
@@ -72,35 +68,22 @@ try {
 
     // ---- Resolve REAL customer lat/lng, in order of accuracy ----
     // LIPA ONLY: any candidate outside Lipa is skipped, never returned
+    // ---- Customer pin: SAME source as Order/order_details.php (Admin) ----
+    // The pin the customer set in Customer/profile.php (map_location). Read-only.
+    // No order/user lat-lng columns and no loc_history (that was "last GPS anywhere", not the house).
     $custLat = null; $custLng = null; $custSource = null;
 
-    // 1) Admin-corrected pin on THIS order
-    if ($order['customer_lat'] !== null && $order['customer_lng'] !== null && isInLipaPHP($order['customer_lat'], $order['customer_lng'])) {
-        $custLat = (float)$order['customer_lat']; $custLng = (float)$order['customer_lng']; $custSource = 'saved_pin';
-    }
-    // 2) User's saved pin
-    elseif ($order['user_latitude'] !== null && $order['user_longitude'] !== null && isInLipaPHP($order['user_latitude'], $order['user_longitude'])) {
-        $custLat = (float)$order['user_latitude']; $custLng = (float)$order['user_longitude']; $custSource = 'saved_pin';
-    }
-    // 3) map_location table
-    elseif ($order['customer_latitude'] !== null && $order['customer_longitude'] !== null && isInLipaPHP($order['customer_latitude'], $order['customer_longitude'])) {
-        $custLat = (float)$order['customer_latitude']; $custLng = (float)$order['customer_longitude']; $custSource = 'map_location';
-    }
-    // 4) Last known customer GPS in loc_history - only if inside Lipa
-    else {
-        try {
-            $lh = $db->prepare("SELECT latitude, longitude FROM loc_history WHERE user_id = :uid ORDER BY created_at DESC LIMIT 1");
-            $lh->execute([':uid' => $order['user_id']]);
-            $lr = $lh->fetch(PDO::FETCH_ASSOC);
-            if ($lr && $lr['latitude'] !== null && $lr['longitude'] !== null && isInLipaPHP($lr['latitude'], $lr['longitude'])) {
-                $custLat = (float)$lr['latitude']; $custLng = (float)$lr['longitude']; $custSource = 'loc_history';
-            }
-        } catch (Exception $e) {}
+    if ($order['customer_latitude'] !== null && $order['customer_longitude'] !== null
+        && (float)$order['customer_latitude'] != 0
+        && isInLipaPHP($order['customer_latitude'], $order['customer_longitude'])) {
+        $custLat = (float)$order['customer_latitude'];
+        $custLng = (float)$order['customer_longitude'];
+        $custSource = 'map_location';
     }
 
     $order['customer_lat'] = $custLat;
     $order['customer_lng'] = $custLng;
-    $order['customer_location_source'] = $custSource; // null = frontend must geocode address (Lipa only)
+    $order['customer_location_source'] = $custSource; // null = frontend geocodes the address, like the Admin page
 
     $itemsQuery = "
         SELECT

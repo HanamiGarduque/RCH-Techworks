@@ -3,19 +3,11 @@ require_once __DIR__ . '/../session.php';
 redirectIfRoleMismatch('admin');
 
 require_once '../Database/db_connection.php';
+require_once __DIR__ . '/includes/station.php';
 
 $database = new Database();
 $db = $database->getConnect();
 $userId = $_SESSION['id'];
-
-// ===== RCH WATER STATION (permanent location) =====
-// Plus Code: W4XM+2HX, MP Casanova St, Lipa City, Batangas
-$STATION_NAME      = 'RCH Water Station';
-$STATION_ADDRESS   = 'MP Casanova St, Tambo, Lipa City, Batangas';
-$STATION_PLUS_CODE = 'W4XM+2HX';
-$STATION_LANDMARK  = 'Beside the First Holy Trinity Village';
-$STATION_LAT = 13.947893107073183;
-$STATION_LNG = 121.13389236718267;
 
 // ===== QUICK ACTION LINKS (adjust the POS path to match your project) =====
 $DASHBOARD_URL = '../Admin/dashboard.php';
@@ -131,6 +123,14 @@ $adminPhone = $admin['phone'] ?? '';
 $adminRole = $admin['role'] ?? 'admin';
 $adminStatus = $admin['status'] ?? 'active';
 $memberSince = !empty($admin['created_at']) ? date('F d, Y', strtotime($admin['created_at'])) : 'N/A';
+
+// Provide safe station defaults if the station configuration does not define them.
+$STATION_NAME = $STATION_NAME ?? 'RCH Water Station';
+$STATION_ADDRESS = $STATION_ADDRESS ?? 'MP Casanova St, Tambo, Lipa City, Batangas';
+$STATION_PLUS_CODE = $STATION_PLUS_CODE ?? 'W4XM+2HX';
+$STATION_LANDMARK = $STATION_LANDMARK ?? 'Beside the First Holy Trinity Village';
+$STATION_LAT = $STATION_LAT ?? 13.947893107073183;
+$STATION_LNG = $STATION_LNG ?? 121.13389236718267;
 ?>
 <!DOCTYPE html>
 <html lang="en">
