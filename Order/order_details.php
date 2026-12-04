@@ -7,10 +7,6 @@ require_once '../Database/db_connection.php';
 $database = new Database();
 $db = $database->getConnect();
 
-// ============================================================
-// Helpers - SAME AS CUSTOMER / RIDER
-// Delivery address lives ON THE ORDER, not on the profile.
-// ============================================================
 function colExists($db, $table, $col) {
     try {
         $s = $db->prepare("SHOW COLUMNS FROM `$table` LIKE :c");
@@ -19,7 +15,7 @@ function colExists($db, $table, $col) {
     } catch (Exception $e) { return false; }
 }
 function pickCol($db, $table, $candidates) {
-    foreach ($candidates as $c) { if (colExists($db, $table, $c)) return $c; }
+    foreach ($candidates as $c) { if (colExists($db, $table, $c)) return null; }
     return null;
 }
 $wrAddrCol = pickCol($db, 'water_refills', ['delivery_address', 'customer_address', 'address', 'delivery_addr']);
@@ -42,9 +38,6 @@ function getOrderDeliveryAddress($db, $refillId, $userId, $wrAddrCol) {
     return trim($p->fetchColumn() ?: '');
 }
 
-// ============================================================
-// MAP ONLY: same-file location endpoints
-// ============================================================
 // POST: save_customer_pin - admin drags customer pin to correct house
 if (isset($_POST['action']) && $_POST['action'] === 'save_customer_pin') {
     header('Content-Type: application/json; charset=utf-8');
@@ -53,7 +46,6 @@ if (isset($_POST['action']) && $_POST['action'] === 'save_customer_pin') {
     $lng = floatval($_POST['longitude'] ?? 0);
     if (!$on || !$lat || !$lng) { echo json_encode(['success'=>false,'message'=>'Missing data']); exit; }
     try {
-        // Save on THIS order - column may not exist on old DB, so try/catch
         if ($wrLatCol && $wrLngCol) {
             $u = $db->prepare("UPDATE water_refills SET `$wrLatCol` = :lat, `$wrLngCol` = :lng WHERE order_number = :on LIMIT 1");
             $u->execute([':lat'=>$lat, ':lng'=>$lng, ':on'=>$on]);
@@ -69,6 +61,8 @@ if (isset($_POST['action']) && $_POST['action'] === 'save_customer_pin') {
 
 // GET: rider_location / customer_location
 if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'customer_location'], true)) {
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
     header('Content-Type: application/json; charset=utf-8');
     $on = $_GET['order_number'] ?? '';
     try {
@@ -77,68 +71,70 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
         $o = $s->fetch(PDO::FETCH_ASSOC);
         if (!$o) { echo json_encode(['success' => false]); exit; }
 
+        // ===== RIDER: GPS ONLY - phone GPS, no Lipa check, no address, no geocode =====
         if ($_GET['action'] === 'rider_location') {
             if (empty($o['rider_id'])) { echo json_encode(['success' => false, 'error' => 'No rider assigned']); exit; }
-            $loc = null;
-            // FIX 1: map_location FIRST - Rider/dashboard.php saves here
-            try {
-                $r = $db->prepare("SELECT latitude, longitude, updated_at AS created_at FROM map_location WHERE user_id = :uid ORDER BY updated_at DESC LIMIT 1");
-                $r->execute([':uid' => $o['rider_id']]);
-                $loc = $r->fetch(PDO::FETCH_ASSOC);
-            } catch (Exception $e) { $loc = null; }
-            // 2nd: rider_location_history
-            if (!$loc || $loc['latitude'] === null) {
+            $candidates = [];
+            $mapQueries = [
+                "SELECT latitude, longitude, updated_at AS created_at FROM map_location WHERE user_id = :uid ORDER BY updated_at DESC LIMIT 1",
+                "SELECT latitude, longitude, created_at AS created_at FROM map_location WHERE user_id = :uid ORDER BY created_at DESC LIMIT 1",
+                "SELECT latitude, longitude, NOW() AS created_at FROM map_location WHERE user_id = :uid ORDER BY id DESC LIMIT 1",
+            ];
+            foreach ($mapQueries as $q) {
                 try {
-                    $r = $db->prepare("SELECT latitude, longitude, timestamp AS created_at FROM rider_location_history WHERE order_id = :oid ORDER BY timestamp DESC LIMIT 1");
-                    $r->execute([':oid' => $o['refill_id']]);
-                    $loc = $r->fetch(PDO::FETCH_ASSOC);
-                } catch (Exception $e) { $loc = null; }
+                    $r = $db->prepare($q); $r->execute([':uid' => $o['rider_id']]);
+                    $row = $r->fetch(PDO::FETCH_ASSOC);
+                    if ($row && $row['latitude'] !== null) { $candidates[] = $row; break; }
+                } catch (Exception $e) { continue; }
             }
-            // 3rd: loc_history fallback
-            if (!$loc || $loc['latitude'] === null) {
+            $histQueries = [
+                ["SELECT latitude, longitude, timestamp AS created_at FROM rider_location_history WHERE order_id = :oid ORDER BY timestamp DESC LIMIT 1", [':oid' => $o['refill_id']]],
+                ["SELECT latitude, longitude, timestamp AS created_at FROM rider_location_history WHERE order_id = :oid ORDER BY timestamp DESC LIMIT 1", [':oid' => $on]],
+                ["SELECT latitude, longitude, created_at AS created_at FROM rider_location_history WHERE rider_id = :uid ORDER BY created_at DESC LIMIT 1", [':uid' => $o['rider_id']]],
+            ];
+            foreach ($histQueries as $hq) {
+                $q = $hq[0];
+                $params = $hq[1];
+                try {
+                    $r = $db->prepare($q); $r->execute($params);
+                    $row = $r->fetch(PDO::FETCH_ASSOC);
+                    if ($row && $row['latitude'] !== null) { $candidates[] = $row; break; }
+                } catch (Exception $e) { continue; }
+            }
+            try {
                 $l = $db->prepare("SELECT latitude, longitude, created_at FROM loc_history WHERE user_id = :uid ORDER BY created_at DESC LIMIT 1");
                 $l->execute([':uid' => $o['rider_id']]);
-                $loc = $l->fetch(PDO::FETCH_ASSOC);
+                $row = $l->fetch(PDO::FETCH_ASSOC);
+                if ($row && $row['latitude'] !== null) $candidates[] = $row;
+            } catch (Exception $e) {}
+            $loc = null; $newest = 0;
+            foreach ($candidates as $c) {
+                $t = $c['created_at'] ? strtotime($c['created_at']) : 0;
+                if ($t > $newest) { $newest = $t; $loc = $c; }
             }
-            // NO LIPA CHECK FOR RIDER - rider can be in San Jose / anywhere
             if ($loc && $loc['latitude'] !== null && $loc['longitude'] !== null) {
-                $age = time() - strtotime($loc['created_at']);
-                echo json_encode(['success' => true,'status' => 'real_time','latitude' => (float)$loc['latitude'],'longitude' => (float)$loc['longitude'],'timestamp' => $loc['created_at'],'is_recent' => $age <= 60,'age_seconds' => $age]);
-            } else { echo json_encode(['success' => false]); }
+                $rLat = (float)$loc['latitude'];
+                $rLng = (float)$loc['longitude'];
+                $rTs = $loc['created_at'];
+                $age = $rTs ? (time() - strtotime($rTs)) : 99999;
+                echo json_encode(['success' => true, 'status' => 'real_time', 'latitude' => $rLat, 'longitude' => $rLng, 'timestamp' => $rTs, 'is_recent' => ($age <= 60), 'age_seconds' => $age]);
+            } else { echo json_encode(['success' => false, 'error' => 'No rider location']); }
             exit;
         }
 
-        // ---- customer_location - SAME AS CUSTOMER / RIDER ----
-        // NO loc_history for customer - that was "last GPS anywhere", not the house.
-        // 1) Exact pin on THIS order
-        if ($wrLatCol && $wrLngCol) {
-            $p = $db->prepare("SELECT `$wrLatCol` AS lat, `$wrLngCol` AS lng FROM water_refills WHERE refill_id = :id LIMIT 1");
-            $p->execute([':id' => $o['refill_id']]);
-            $pin = $p->fetch(PDO::FETCH_ASSOC);
-            if ($pin && $pin['lat'] !== null && $pin['lng'] !== null && (float)$pin['lat'] != 0) {
-                echo json_encode(['success'=>true,'status'=>'exact_pin','latitude'=>(float)$pin['lat'],'longitude'=>(float)$pin['lng'],'timestamp'=>date('Y-m-d H:i:s'),'is_recent'=>true]);
-                exit;
-            }
-        }
-        // 2) Exact pin on customer profile
-        if ($userLatCol && $userLngCol) {
-            $p = $db->prepare("SELECT `$userLatCol` AS lat, `$userLngCol` AS lng FROM users WHERE user_id = :uid LIMIT 1");
-            $p->execute([':uid' => $o['user_id']]);
-            $pin = $p->fetch(PDO::FETCH_ASSOC);
-            if ($pin && $pin['lat'] !== null && $pin['lng'] !== null && (float)$pin['lat'] != 0) {
-                echo json_encode(['success'=>true,'status'=>'exact_pin','latitude'=>(float)$pin['lat'],'longitude'=>(float)$pin['lng'],'timestamp'=>date('Y-m-d H:i:s'),'is_recent'=>true]);
-                exit;
-            }
-        }
-        // 3) GEOCODE - ORDER delivery address, NOT profile address - same attempts as Customer/Rider
-        $addr = getOrderDeliveryAddress($db, $o['refill_id'], $o['user_id'], $wrAddrCol);
-        if ($addr !== '') {
-            $full = trim($addr);
+        // ===== CUSTOMER: SIGN-UP ADDRESS ONLY - users.address, geocoded =====
+        $signupAddr = '';
+        try {
+            $pa = $db->prepare("SELECT address FROM users WHERE user_id = :uid LIMIT 1");
+            $pa->execute([':uid' => $o['user_id']]);
+            $signupAddr = trim($pa->fetchColumn() ?: '');
+        } catch (Exception $e) {}
+        if ($signupAddr === '') $signupAddr = getOrderDeliveryAddress($db, $o['refill_id'], $o['user_id'], $wrAddrCol);
+
+        if ($signupAddr !== '') {
             $attempts = [];
-            $attempts[] = $full . ', Philippines';
-            $noHouseNo = preg_replace('/^\s*\d+\s*,?\s*/', '', $full);
-            if ($noHouseNo && $noHouseNo !== $full) $attempts[] = $noHouseNo . ', Philippines';
-            $parts = array_values(array_filter(array_map('trim', explode(',', $full))));
+            $attempts[] = $signupAddr . ', Philippines';
+            $parts = array_values(array_filter(array_map('trim', explode(',', $signupAddr))));
             if (count($parts) >= 3) {
                 $barangayCity = implode(', ', array_slice($parts, -3));
                 if (!in_array($barangayCity . ', Philippines', $attempts)) $attempts[] = $barangayCity . ', Philippines';
@@ -155,12 +151,14 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
                 if (!$json) continue;
                 $geo = json_decode($json, true);
                 if (!empty($geo[0]['lat'])) {
-                    echo json_encode(['success' => true, 'status' => 'geocoded', 'latitude' => (float)$geo[0]['lat'], 'longitude' => (float)$geo[0]['lon'], 'timestamp' => date('Y-m-d H:i:s'), 'is_recent' => true]);
+                    $gLat = (float)$geo[0]['lat'];
+                    $gLng = (float)$geo[0]['lon'];
+                    echo json_encode(['success' => true, 'status' => 'signup_address', 'latitude' => $gLat, 'longitude' => $gLng, 'timestamp' => date('Y-m-d H:i:s'), 'is_recent' => true, 'address' => $signupAddr]);
                     exit;
                 }
             }
         }
-        echo json_encode(['success' => false]);
+        echo json_encode(['success' => false, 'address' => $signupAddr]);
     } catch (Exception $e) {
         echo json_encode(['success' => false, 'message' => $e->getMessage()]);
     }
@@ -170,7 +168,6 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
 $orderNumber = isset($_GET['order_number']) ? $_GET['order_number'] : '';
 if (empty($orderNumber)) { header('Location: customer_orders.php'); exit; }
 
-// *** SAME AS CUSTOMER: delivery address + exact pin come from THE ORDER ***
 $addrSelect = '';
 if ($wrAddrCol) $addrSelect = ", r.`$wrAddrCol` AS order_delivery_address";
 $pinSelect = '';
@@ -190,8 +187,8 @@ $stmt->bindParam(':order_number', $orderNumber);
 $stmt->execute();
 $order = $stmt->fetch(PDO::FETCH_ASSOC);
 if (!$order) { header('Location: customer_orders.php'); exit; }
-// Use ORDER delivery address - same as Customer/Rider see
 $deliveryAddress = !empty($order['order_delivery_address']) ? $order['order_delivery_address'] : $order['customer_address'];
+$signupAddress = $order['customer_address'];
 
 $itemsQuery = "SELECT ri.product_id, ri.gallon_type, ri.gallon_size, ri.quantity, ri.unit_price, ri.subtotal, ri.gallon_owner, ri.processed_quantity, i.item_name
 FROM water_refill_items ri LEFT JOIN inventory i ON ri.product_id = i.item_id WHERE ri.refill_id = :refill_id";
@@ -246,7 +243,6 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
         .leaflet-routing-container { display: none !important; }
         .leaflet-pane, .leaflet-top, .leaflet-bottom { z-index: 400 !important; }
         .leaflet-control { z-index: 400 !important; }
-        /* ===== MAP MARKER STYLES - same as Customer / Rider ===== */
         .rider-pulse { position: relative; width: 36px; height: 36px; }
         .rider-pulse::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: rgba(16, 185, 129, 0.35); animation: riderPulse 1.8s ease-out infinite; }
         .rider-pulse .dot { position: absolute; inset: 0; border-radius: 50%; background: #10b981; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .35); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 15px; }
@@ -256,14 +252,8 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
     </style>
 </head>
 <body class="bg-gray-50">
-    <!-- SIDEBAR: same sidebar.js as order_list. NO per-page override. -->
-    <!-- FIX vs before: wrapper now has "group" so group-hover works, -->
-    <!-- and main slides to ml- — sidebar no longer covers content. -->
     <div class="group flex h-screen overflow-hidden">
-        <!-- Sidebar -->
         <script src="../Admin/includes/sidebar.js"></script>
-
-        <!-- Main Content -->
         <div class="flex-1 ml-20 group-hover:ml- transition-all duration-500 ease-[cubic-bezier(0.4,0,0.2,1)] overflow-hidden">
             <div class="page-container">
                 <?php $pageTitle = "Order Management"; $pageSubtitle = "View and manage customer orders and details."; include '../Admin/includes/header.php'; ?>
@@ -292,7 +282,6 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                         <div class="lg:col-span-2 space-y-6">
                             <div class="bg-white border rounded-xl shadow-sm p-5">
                                 <div class="flex items-center gap-2 text-blue-600 font-semibold mb-3"><i class="fas fa-location-arrow"></i> Real-Time Rider Location</div>
-                                <!-- MAP ONLY: clean map, no pills / no dark box / no legend - same as Customer -->
                                 <div class="map-wrap">
                                     <div id="delivery-map" class="w-full h-80 rounded-xl border border-gray-200"></div>
                                 </div>
@@ -301,8 +290,11 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                                     <?php if ($order['rider_name']): ?>
                                         <div class="flex justify-between items-center text-sm"><span class="font-medium"><?= htmlspecialchars($order['rider_name']) ?></span><span><i class="fa fa-phone mr-1"></i><?= htmlspecialchars($order['rider_phone']) ?></span></div>
                                         <div class="text-xs text-gray-500 mt-1" id="riderUpdated">Waiting for rider location…</div>
+                                        <div class="text-xs font-mono text-gray-500 mt-1" id="riderCoords">—</div>
                                     <?php else: ?>
                                         <div class="text-sm text-gray-500 italic">No rider assigned yet</div>
+                                        <div class="text-xs text-gray-500 mt-1" id="riderUpdated">Waiting for rider assignment…</div>
+                                        <div class="text-xs font-mono text-gray-500 mt-1" id="riderCoords">—</div>
                                     <?php endif; ?>
                                 </div>
                             </div>
@@ -312,7 +304,7 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                                     <table class="w-full text-sm">
                                         <thead><tr class="text-gray-600 border-b"><th class="text-left pb-2 px-2">Product</th><th class="text-center pb-2 px-2">Owner</th><th class="text-center pb-2 px-2">Qty</th><th class="text-right pb-2 px-2">Unit</th><th class="text-right pb-2 px-2">Total</th></tr></thead>
                                         <tbody>
-                                            <?php foreach ($orderItems as $i => $item): ?>
+                                            <?php foreach ($orderItems as $item): ?>
                                                 <tr class="<?= $i < count($orderItems) - 1 ? 'border-b' : '' ?>">
                                                     <td class="py-3 px-2"><?= htmlspecialchars($item['item_name'] ?: ($item['gallon_type'] . ' - ' . $item['gallon_size'])) ?></td>
                                                     <td class="text-center px-2"><span class="inline-block px-2 py-1 text-xs font-semibold rounded-full <?= $item['gallon_owner'] === 'station' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700' ?>"><?= ucfirst($item['gallon_owner']) ?></span></td>
@@ -338,7 +330,8 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                                 <div class="space-y-3">
                                     <div><div class="text-xs text-gray-500 mb-1">Customer Name</div><div class="font-semibold text-gray-800"><?= htmlspecialchars($order['customer_name']) ?></div></div>
                                     <div><div class="text-xs text-gray-500 mb-1">Contact Number</div><div class="font-medium text-gray-700"><?= htmlspecialchars($order['customer_phone']) ?></div></div>
-                                    <div><div class="text-xs text-gray-500 mb-1">Delivery Address</div><div class="text-sm text-gray-700"><?= htmlspecialchars($deliveryAddress) ?></div></div>
+                                    <div><div class="text-xs text-gray-500 mb-1">Delivery Address</div><div class="text-sm text-gray-700" id="deliveryAddressText"><?= htmlspecialchars($deliveryAddress) ?></div></div>
+                                    <div><div class="text-xs text-gray-500 mb-1">Sign-up Address</div><div class="text-sm text-gray-700"><?= htmlspecialchars($signupAddress) ?></div></div>
                                 </div>
                             </div>
                             <div class="bg-white border rounded-xl shadow-sm p-5">
@@ -374,7 +367,6 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
     </div>
 
     <script>
-        // ---------- Helper: fetch JSON safely, show REAL error, never fake "check connection" ----------
         async function fetchJson(url, options) {
             const res = await fetch(url, options);
             const text = await res.text();
@@ -467,88 +459,113 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
         });
     </script>
 
-    <!-- MAP ONLY: clean map - store + customer + rider live, no pills / no dark box / no legend / no blue line -->
     <script>
         document.addEventListener("DOMContentLoaded", () => {
             const orderNumber = "<?= htmlspecialchars($order['order_number']) ?>";
-            const customerAddress = <?= json_encode($deliveryAddress) ?>;
-            const savedCustomerLat = <?= isset($order['customer_lat']) && $order['customer_lat'] !== null ? (float)$order['customer_lat'] : 'null' ?>;
-            const savedCustomerLng = <?= isset($order['customer_lng']) && $order['customer_lng'] !== null ? (float)$order['customer_lng'] : 'null' ?>;
-            const hasRider = <?= $order['rider_name'] ? 'true' : 'false' ?>;
+            const customerAddress = <?= json_encode($signupAddress) ?>;
+            let hasRider = <?= $order['rider_name'] ? 'true' : 'false' ?>;
             const STATION = { lat: 13.9411, lng: 121.1628 };
             let customerPos = null, customerResolved = false, riderPos = null, riderMarker = null, firstFit = true;
             let routeLine = null;
-            let lastRouteFetch = 0;
+            let lastRouteFrom = null;
+            let lastRouteTo = null;
+            let firstRiderFit = true;
 
             const map = L.map('delivery-map').setView([STATION.lat, STATION.lng], 13);
             window.adminMap = map;
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, minZoom: 10, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
             setTimeout(() => map.invalidateSize(), 500);
 
-            // Same icons as Customer / Rider
             const stationIcon = L.divIcon({ className: '', html: '<div class="station-pin"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
             const customerIcon = L.divIcon({ className: '', html: '<div class="customer-pin"><i class="bi bi-house-fill"></i></div>', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -15] });
             const riderIcon = L.divIcon({ className: '', html: '<div class="rider-pulse"><div class="dot"><i class="bi bi-truck"></i></div></div>', iconSize: [36, 36], iconAnchor: [18, 18], popupAnchor: [0, -18] });
 
-            // 1) STORE - always visible
             L.marker([STATION.lat, STATION.lng], { icon: stationIcon }).addTo(map).bindPopup(`<div style="text-align:center;min-width:150px;"><strong style="color:#2563eb;font-size:14px;">🏢 RCH Water Station</strong></div>`);
-            // 2) CUSTOMER - draggable so admin can fix exact house
-            const customerMarker = L.marker([STATION.lat, STATION.lng], { icon: customerIcon, draggable: true }).addTo(map).bindPopup(`<div style="text-align:center;min-width:180px;"><strong style="color:#16a34a;font-size:14px;">📍 Customer Location</strong><br><small style="color:#6b7280;"><?= htmlspecialchars($deliveryAddress) ?></small><br><small style="color:#2563eb;">Drag this pin to the exact house to fix it</small></div>`);
+            const customerMarker = L.marker([STATION.lat, STATION.lng], { icon: customerIcon, draggable: true }).addTo(map).bindPopup(`<div style="text-align:center;min-width:180px;"><strong style="color:#16a34a;font-size:14px;">📍 Customer Location</strong><br><small style="color:#6b7280;"><?= htmlspecialchars($signupAddress) ?></small><br><small style="color:#2563eb;">Drag this pin to the exact house to fix it</small></div>`);
             customerMarker.setOpacity(0);
 
-            // Drag to correct - saves to DB, next orders reuse it
             customerMarker.on('dragend', async () => {
                 const p = customerMarker.getLatLng();
                 const ok = await Swal.fire({ title: 'Save this as correct house location?', text: p.lat.toFixed(6) + ', ' + p.lng.toFixed(6), icon: 'question', showCancelButton: true, confirmButtonText: 'Yes, Save', confirmButtonColor: '#2563eb' });
-                if (!ok.isConfirmed) { if (customerPos) customerMarker.setLatLng([customerPos.lat, customerPos.lng]); return; }
+                if (!ok.isConfirmed) { if (customerPos) customerMarker.setLatLng([customerPos.lat, customerPos.lng]); else customerMarker.setOpacity(0); return; }
                 try {
                     const fd = new FormData(); fd.append('action', 'save_customer_pin'); fd.append('order_number', orderNumber); fd.append('latitude', p.lat); fd.append('longitude', p.lng);
                     const res = await fetch('order_details.php', { method: 'POST', body: fd });
                     const d = await res.json();
-                    if (d.success) { customerPos = { lat: p.lat, lng: p.lng }; customerResolved = true; Swal.fire({ icon: 'success', title: 'Saved!', text: 'Next orders for this customer will use this exact pin.', confirmButtonColor: '#3b82f6' }); if (hasRider && riderPos) drawRoute(riderPos, customerPos); }
+                    if (d.success) { customerPos = { lat: p.lat, lng: p.lng }; customerResolved = true; customerMarker.setOpacity(1); lastRouteTo = null; Swal.fire({ icon: 'success', title: 'Saved!', text: 'Next orders for this customer will use this exact pin.', confirmButtonColor: '#3b82f6' }); lastRouteTo = null; if (hasRider && riderPos) drawRoute(riderPos, customerPos); }
                     else Swal.fire({ icon: 'error', title: 'Error', text: d.message || 'Failed to save pin' });
                 } catch (e) { Swal.fire({ icon: 'error', title: 'Error', text: 'Real error: ' + e.message }); }
             });
 
             function samePoint(a, b) { if (!a || !b) return false; return Math.abs(a.lat - b.lat) < 0.0001 && Math.abs(a.lng - b.lng) < 0.0001; }
-            // FIX 2: Same dotted blue OSRM route as Rider / Customer - was solid orange Routing Machine
+            function distanceKm(a, b) {
+                const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
+                const s = Math.sin(dLat/2)**2 + Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLng/2)**2;
+                return 2 * R * Math.asin(Math.sqrt(s));
+            }
+            function isPlausibleRiderPos(pos) {
+                if (!pos) return false;
+                if (pos.lat < -90 || pos.lat > 90 || pos.lng < -180 || pos.lng > 180) return false;
+                if (pos.lat === 0 && pos.lng === 0) return false;
+                if (riderPos && distanceKm(pos, riderPos) > 500) return false;
+                return true;
+            }
+            // FIXED ROUTING: OSRM only, NO straight-line fallback, only re-route if rider moved >20m
             function drawRoute(from, to) {
                 if (!from || !to || samePoint(from, to)) return;
-                const now = Date.now();
-                if (now - lastRouteFetch < 10000) return;
-                lastRouteFetch = now;
+                // Only re-route if rider moved >20m or customer pin changed - prevents flicker / straight-line jumps
+                if (lastRouteFrom && distanceKm(lastRouteFrom, from) < 0.02 && lastRouteTo && distanceKm(lastRouteTo, to) < 0.02 && routeLine) return;
                 const url = 'https://router.project-osrm.org/route/v1/driving/' + from.lng + ',' + from.lat + ';' + to.lng + ',' + to.lat + '?overview=full&geometries=geojson';
                 fetch(url).then(res => res.json()).then(data => {
-                    let latlngs = null;
-                    if (data && data.routes && data.routes[0] && data.routes[0].geometry) {
-                        latlngs = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
-                    } else {
-                        latlngs = [[from.lat, from.lng], [to.lat, to.lng]];
+                    if (!data || !data.routes || !data.routes[0] || !data.routes[0].geometry) {
+                        // OSRM failed - KEEP OLD ROUTE, do NOT draw straight line
+                        console.warn('OSRM no route, keeping old route');
+                        return;
                     }
+                    const latlngs = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
                     if (routeLine) map.removeLayer(routeLine);
                     routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '6, 8' }).addTo(map);
+                    lastRouteFrom = { lat: from.lat, lng: from.lng };
+                    lastRouteTo = { lat: to.lat, lng: to.lng };
                 }).catch(() => {
-                    const latlngs = [[from.lat, from.lng], [to.lat, to.lng]];
-                    if (routeLine) map.removeLayer(routeLine);
-                    routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '6, 8' }).addTo(map);
+                    // OSRM error - KEEP OLD ROUTE, do NOT draw straight line
+                    console.warn('OSRM fetch failed, keeping old route');
                 });
             }
             function applyCustomerPos(pos, source) {
                 if (!pos) return;
-                if (samePoint(pos, STATION) && source !== 'exact_pin') return;
+                if (samePoint(pos, STATION)) return;
                 customerPos = pos; customerResolved = true; customerMarker.setLatLng([pos.lat, pos.lng]); customerMarker.setOpacity(1);
-                // REMOVED: no station -> customer blue dashed line
                 if (hasRider && riderPos) drawRoute(riderPos, customerPos);
                 if (firstFit) { map.fitBounds(L.latLngBounds([L.latLng(STATION.lat, STATION.lng), L.latLng(customerPos.lat, customerPos.lng)]).pad(0.25)); firstFit = false; }
             }
-            // *** EXACT COPY of Customer/Rider geocode - same attempts, same order ***
-            async function geocodeClientSide() {
+            function applyRiderPos(lat, lng, timestamp, ageSeconds) {
+                const pos = { lat: lat, lng: lng };
+                if (!isPlausibleRiderPos(pos)) { console.warn('Implausible rider GPS, ignoring:', pos); return; }
+                riderPos = pos; hasRider = true;
+                const el = document.getElementById('riderUpdated');
+                if (el && timestamp) el.textContent = 'Updated: ' + new Date(timestamp.replace(' ', 'T')).toLocaleTimeString() + (ageSeconds !== undefined ? ' (' + ageSeconds + 's ago)' : '');
+                const coordEl = document.getElementById('riderCoords');
+                if (coordEl) coordEl.textContent = lat.toFixed(6) + ', ' + lng.toFixed(6) + ' | age: ' + (ageSeconds ?? 0) + 's';
+                if (!riderMarker) {
+                    riderMarker = L.marker([lat, lng], { icon: riderIcon, zIndexOffset: 1000 }).addTo(map).bindPopup(`<div style="text-align:center;min-width:160px;"><strong style="color:#f59e0b;font-size:14px;">🏍 Rider</strong><br><small style="font-weight:600;"><?= htmlspecialchars($order['rider_name'] ?? 'Rider') ?></small><br><small style="color:#6b7280;"><?= htmlspecialchars($order['rider_phone'] ?? '') ?></small></div>`);
+                    if (firstRiderFit) {
+                        if (customerResolved && customerPos) map.fitBounds(L.latLngBounds([L.latLng(lat, lng), L.latLng(customerPos.lat, customerPos.lng)]).pad(0.25));
+                        else map.setView([lat, lng], 15);
+                        firstRiderFit = false;
+                    }
+                } else {
+                    const from = riderMarker.getLatLng(), to = L.latLng(lat, lng);
+                    let i = 0; const anim = setInterval(() => { i++; riderMarker.setLatLng([from.lat + (to.lat - from.lat) * i / 20, from.lng + (to.lng - from.lng) * i / 20]); if (i >= 20) clearInterval(anim); }, 40);
+                    if (!map.getBounds().contains(to)) map.panTo(to);
+                }
+                if (customerResolved) drawRoute(riderPos, customerPos);
+            }
+            async function geocodeSignupAddress() {
                 if (!customerAddress) return false;
                 const full = customerAddress.trim();
                 const attempts = [];
                 attempts.push(full + ', Philippines');
-                const noHouseNo = full.replace(/^\s*\d+\s*,?\s*/, '');
-                if (noHouseNo && noHouseNo !== full) attempts.push(noHouseNo + ', Philippines');
                 const parts = full.split(',').map(s => s.trim()).filter(Boolean);
                 if (parts.length >= 3) {
                     const barangayCity = parts.slice(-3).join(', ');
@@ -563,45 +580,51 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                     try {
                         const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`, { headers: { 'Accept': 'application/json' } });
                         const data = await res.json();
-                        if (data && data[0]) { applyCustomerPos({ lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) }, 'geocoded'); return true; }
+                        if (data && data[0]) { applyCustomerPos({ lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) }, 'signup_address'); return true; }
                     } catch(e){ console.warn('Geocode failed for', q, e); }
                     await new Promise(r => setTimeout(r, 300));
                 }
                 return false;
             }
             async function loadCustomer() {
-                // 1) Exact pin - instant
-                if (savedCustomerLat !== null && savedCustomerLng !== null && savedCustomerLat !== 0) {
-                    applyCustomerPos({ lat: savedCustomerLat, lng: savedCustomerLng }, 'exact_pin');
-                    return;
-                }
-                // 2) Server endpoint - exact pin or server geocode (same order address)
                 try {
-                    const res = await fetch(`order_details.php?action=customer_location&order_number=${encodeURIComponent(orderNumber)}`);
+                    const res = await fetch(`order_details.php?action=customer_location&order_number=${encodeURIComponent(orderNumber)}&_t=${Date.now()}`, { cache: 'no-store' });
                     const d = await res.json();
-                    if (d.success) { applyCustomerPos({ lat: d.latitude, lng: d.longitude }, d.status || 'saved'); return; }
+                    if (d.success) { applyCustomerPos({ lat: d.latitude, lng: d.longitude }, d.status || 'signup_address'); return; }
+                    if (d.address) updateDeliveryAddressText(d.address);
                 } catch (e) {}
-                // 3) Client geocode - same as Customer/Rider
-                const ok = await geocodeClientSide();
+                const ok = await geocodeSignupAddress();
                 if (!ok && firstFit) { map.setView([STATION.lat, STATION.lng], 13); firstFit = false; }
             }
-            async function fetchRider() {
-                if (!hasRider) return;
+            function updateDeliveryAddressText(addr) {
+                if (!addr) return;
+                const el = document.getElementById('deliveryAddressText');
+                if (el && el.textContent.trim() !== addr.trim()) el.textContent = addr;
+            }
+            async function fetchCustomerLive() {
                 try {
-                    const res = await fetch(`order_details.php?action=rider_location&order_number=${encodeURIComponent(orderNumber)}`);
+                    const res = await fetch(`order_details.php?action=customer_location&order_number=${encodeURIComponent(orderNumber)}&_t=${Date.now()}`, { cache: 'no-store' });
                     const d = await res.json();
-                    if (!d.success) { return; }
-                    riderPos = { lat: d.latitude, lng: d.longitude };
-                    const el = document.getElementById('riderUpdated'); if (el && d.timestamp) el.textContent = 'Updated: ' + new Date(d.timestamp.replace(' ', 'T')).toLocaleTimeString();
-                    if (!riderMarker) {
-                        riderMarker = L.marker([riderPos.lat, riderPos.lng], { icon: riderIcon, zIndexOffset: 1000 }).addTo(map).bindPopup(`<div style="text-align:center;min-width:160px;"><strong style="color:#f59e0b;font-size:14px;">🏍 Rider</strong><br><small style="font-weight:600;"><?= htmlspecialchars($order['rider_name'] ?? 'Rider') ?></small><br><small style="color:#6b7280;"><?= htmlspecialchars($order['rider_phone'] ?? '') ?></small></div>`);
-                        if (customerResolved) map.fitBounds(L.latLngBounds([L.latLng(riderPos.lat, riderPos.lng), L.latLng(customerPos.lat, customerPos.lng)]).pad(0.25));
-                    } else { const from = riderMarker.getLatLng(), to = L.latLng(riderPos.lat, riderPos.lng); let i = 0; const anim = setInterval(() => { i++; riderMarker.setLatLng([from.lat + (to.lat - from.lat) * i / 20, from.lng + (to.lng - from.lng) * i / 20]); if (i >= 20) clearInterval(anim); }, 40); }
-                    if (customerResolved) drawRoute(riderPos, customerPos);
+                    if (d.address) updateDeliveryAddressText(d.address);
+                    if (!d.success) return;
+                    const newPos = { lat: d.latitude, lng: d.longitude };
+                    if (!customerPos || distanceKm(customerPos, newPos) > 0.011) {
+                        applyCustomerPos(newPos, d.status || 'signup_address');
+                    }
+                } catch (e) {}
+            }
+            async function fetchRider() {
+                try {
+                    const res = await fetch(`order_details.php?action=rider_location&order_number=${encodeURIComponent(orderNumber)}&_t=${Date.now()}`, { cache: 'no-store' });
+                    const d = await res.json();
+                    if (!d.success) return;
+                    applyRiderPos(d.latitude, d.longitude, d.timestamp, d.age_seconds);
                 } catch (e) { console.error(e); }
             }
             loadCustomer();
-            if (hasRider) { fetchRider(); setInterval(fetchRider, 5000); }
+            fetchRider();
+            setInterval(fetchRider, 3000);
+            setInterval(fetchCustomerLive, 10000);
         });
     </script>
 </body>

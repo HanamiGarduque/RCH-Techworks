@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <style>
         body { font-family: 'Poppins', sans-serif; }
 
@@ -168,11 +169,14 @@
         let refillId = null;
         let delayAction = null;
 
-        let map = null, riderMarker = null, customerMarker = null, routeControl = null;
+        let map = null, riderMarker = null, customerMarker = null, routeLine = null;
+let lastRouteFrom = null;
+let lastRouteTo = null;
         let riderPos = null, riderPosValid = false, customerPos = null, customerResolved = false, firstFitDone = false;
         const STATION = { lat: 13.9411, lng: 121.1628 };
 
-        // ===== LIPA ONLY =====
+        // ===== LIPA ONLY - CUSTOMER ONLY, NOT RIDER =====
+        // Rider GPS is allowed anywhere (San Jose, Tanauan, etc.)
         const LIPA_MIN_LAT = 13.85, LIPA_MAX_LAT = 14.05, LIPA_MIN_LNG = 121.05, LIPA_MAX_LNG = 121.28;
         function isInLipa(lat, lng) { return lat >= LIPA_MIN_LAT && lat <= LIPA_MAX_LAT && lng >= LIPA_MIN_LNG && lng <= LIPA_MAX_LNG; }
 
@@ -193,11 +197,8 @@
 
         function initMap() {
             if (map) return;
-            map = L.map('map', {
-                maxBounds: L.latLngBounds([LIPA_MIN_LAT, LIPA_MIN_LNG], [LIPA_MAX_LAT, LIPA_MAX_LNG]),
-                maxBoundsViscosity: 1.0,
-                minZoom: 11
-            }).setView([STATION.lat, STATION.lng], 13);
+            // FIXED: removed maxBounds so rider in San Jose can be seen / panned to. Customer still locked to Lipa below.
+            map = L.map('map', { minZoom: 11 }).setView([STATION.lat, STATION.lng], 13);
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors', maxZoom: 19 }).addTo(map);
             const stationIcon = L.divIcon({ className: '', html: '<div class="station-pin"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
             L.marker([STATION.lat, STATION.lng], { icon: stationIcon }).addTo(map).bindPopup('<b>RCH Water Station</b><br><small>Lipa City</small>');
@@ -214,28 +215,40 @@
 
         function isPlausibleRiderPos(pos) {
             if (!pos) return false;
-            // LIPA ONLY: reject anything outside Lipa (kills VPN / Manila GPS)
-            if (!isInLipa(pos.lat, pos.lng)) return false;
-            if (customerPos && distanceKm(pos, customerPos) > 50) return false;
-            if (distanceKm(pos, STATION) > 50) return false;
+            // FIXED: Rider allowed anywhere. Removed isInLipa check that blocked San Jose.
+            if (customerPos && distanceKm(pos, customerPos) > 100) return false;
+            if (distanceKm(pos, STATION) > 100) return false;
             return true;
         }
 
-        function drawRoute() {
+              // FIXED ROUTING: Same OSRM as Admin/Customer, NO L.Routing.control, NO straight line
+              function drawRoute() {
             if (!map || !riderPosValid || !riderPos || !customerPos || samePoint(riderPos, customerPos)) return;
-            if (distanceKm(riderPos, customerPos) > 50) return;
-            if (routeControl) { map.removeControl(routeControl); routeControl = null; }
-            routeControl = L.Routing.control({
-                waypoints: [L.latLng(riderPos.lat, riderPos.lng), L.latLng(customerPos.lat, customerPos.lng)],
-                lineOptions: { styles: [{ color: '#f59e0b', weight: 5, opacity: 0.9 }] },
-                createMarker: function() { return null; },
-                addWaypoints: false, routeWhileDragging: false, show: false, fitSelectedRoutes: false
-            }).addTo(map);
+            if (distanceKm(riderPos, customerPos) > 100) return;
+            // Only re-route if rider moved >20m
+            if (lastRouteFrom && distanceKm(lastRouteFrom, riderPos) < 0.02 && lastRouteTo && distanceKm(lastRouteTo, customerPos) < 0.02 && routeLine) return;
+            const from = riderPos, to = customerPos;
+            const url = 'https://router.project-osrm.org/route/v1/driving/' + from.lng + ',' + from.lat + ';' + to.lng + ',' + to.lat + '?overview=full&geometries=geojson';
+            fetch(url).then(res => res.json()).then(data => {
+                if (!data || !data.routes || !data.routes[0] || !data.routes[0].geometry) {
+                    // OSRM failed - KEEP OLD ROUTE, do NOT draw straight line
+                    console.warn('OSRM no route, keeping old route');
+                    return;
+                }
+                const latlngs = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+                if (routeLine) map.removeLayer(routeLine);
+                routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '6, 8' }).addTo(map);
+                lastRouteFrom = { lat: from.lat, lng: from.lng };
+                lastRouteTo = { lat: to.lat, lng: to.lng };
+            }).catch(() => {
+                // OSRM error - KEEP OLD ROUTE, do NOT draw straight line
+                console.warn('OSRM fetch failed, keeping old route');
+            });
         }
 
         function fitBoth() {
             if (!map || firstFitDone) return;
-            if (riderPosValid && riderPos && customerPos && distanceKm(riderPos, customerPos) <= 50) {
+            if (riderPosValid && riderPos && customerPos && distanceKm(riderPos, customerPos) <= 100) {
                 map.fitBounds(L.latLngBounds([L.latLng(riderPos.lat, riderPos.lng), L.latLng(customerPos.lat, customerPos.lng)]).pad(0.3));
                 firstFitDone = true;
             } else if (customerPos) {
@@ -296,7 +309,7 @@
             const pos = { lat, lng };
             if (accuracy && accuracy > 2000) { console.warn('GPS accuracy too low:', accuracy); return; }
             if (!isPlausibleRiderPos(pos)) {
-                console.warn('Implausible rider GPS (VPN / outside Lipa?):', pos);
+                console.warn('Implausible rider GPS:', pos);
                 riderPosValid = false;
                 if (customerPos) map.setView([customerPos.lat, customerPos.lng], 15);
                 return;
@@ -313,11 +326,15 @@
 
         function startRiderGPS() {
             if (!('geolocation' in navigator)) { return; }
-            const active = ['assigned','pickup_in_progress','picked_up','on_delivery'].includes((currentOrder.order_status || '').toLowerCase());
             const opts = { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 };
 
+            function isActiveStatus() {
+                if (!currentOrder) return false;
+                return ['assigned','pickup_in_progress','picked_up','on_delivery'].includes((currentOrder.order_status || '').toLowerCase());
+            }
+
             function send(lat, lng, accuracy) {
-                if (!refillId || !active) return;
+                if (!refillId || !isActiveStatus()) return;
                 if (!isPlausibleRiderPos({ lat, lng })) { console.warn('Not sending implausible GPS to server'); return; }
                 fetch('../Location/update_rider_location.php', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -342,7 +359,7 @@
             fetch(`order_details_backend.php?order_number=${orderNumber}`)
                 .then(res => res.json())
                 .then(data => {
-                    if (!data.success) { alert(data.error || "Order not found"); return; }
+                    if (!data.success) { Swal.fire({ icon: 'error', title: 'Not Found', text: data.error || "Order not found", confirmButtonColor: '#2563eb' }); return; }
                     currentOrder = data.order;
                     refillId = data.order.refill_id;
                     const items = data.items;
@@ -355,7 +372,7 @@
                     }
                     startRiderGPS();
                 })
-                .catch(err => { console.error("Fetch error:", err); alert("Failed to load order details"); });
+                .catch(err => { console.error("Fetch error:", err); Swal.fire({ icon: 'error', title: 'Error', text: "Failed to load order details", confirmButtonColor: '#2563eb' }); });
         }
 
         function populateHeader() {
@@ -419,10 +436,11 @@
             }
             buttonsEl.innerHTML = html;
         }
-        function requestReschedule(type = 'pickup') {
+        async function requestReschedule(type = 'pickup') {
     const actionType = type === 'delivery' ? 'delivery' : 'pickup';
     const actionText = type === 'delivery' ? 'delivery delay' : 'pickup delay';
-    if (!confirm(`Send reschedule request to admin? This will notify the admin about the ${actionText}.`)) return;
+    const ok = await Swal.fire({ title: 'Send reschedule request?', text: `This will notify the admin about the ${actionText}.`, icon: 'question', showCancelButton: true, confirmButtonText: 'Yes, Send', cancelButtonText: 'Cancel', confirmButtonColor: '#7c3aed', cancelButtonColor: '#6b7280' });
+    if (!ok.isConfirmed) return;
     const btn = event.target.closest('button');
     if (btn) { btn.disabled = true; btn.innerHTML = '<div class="loading-spinner"></div> Sending...'; }
     const formData = new FormData();
@@ -437,8 +455,8 @@
             try { return JSON.parse(text); }
             catch(e) { throw new Error('Server returned non-JSON: ' + text.substring(0, 300)); }
         })
-        .then(data => { if (data.success) alert('Reschedule request sent to admin successfully!'); else alert(data.error || 'Failed to send reschedule request'); populateActionButtons(); })
-        .catch(err => { console.error(err); alert('Error: ' + err.message); populateActionButtons(); });
+        .then(data => { if (data.success) Swal.fire({ icon: 'success', title: 'Sent!', text: 'Reschedule request sent to admin successfully!', confirmButtonColor: '#2563eb' }); else Swal.fire({ icon: 'error', title: 'Error', text: data.error || 'Failed to send reschedule request', confirmButtonColor: '#dc2626' }); populateActionButtons(); })
+        .catch(err => { console.error(err); Swal.fire({ icon: 'error', title: 'Error', text: 'Error: ' + err.message, confirmButtonColor: '#dc2626' }); populateActionButtons(); });
 }
 function goToQRScanner() {
     const lat = customerPos ? customerPos.lat : (currentOrder.customer_lat ?? '');
@@ -468,7 +486,7 @@ function goToQRScanner() {
             return true;
         }
         function updateOrderStatus(newStatus, delayNote = null) {
-            if (!refillId) { alert('Error: Refill ID not found'); return; }
+            if (!refillId) { Swal.fire({ icon: 'error', title: 'Error', text: 'Error: Refill ID not found', confirmButtonColor: '#dc2626' }); return; }
             const submitBtn = event?.target?.closest('button');
             if (submitBtn) { submitBtn.disabled = true; submitBtn.innerHTML = '<div class="loading-spinner"></div> Processing...'; }
             const formData = new FormData();
@@ -478,22 +496,24 @@ function goToQRScanner() {
             fetch('order_status_update.php', { method: 'POST', body: formData })
                 .then(res => res.json())
                 .then(data => {
-                    if (data.success) { currentOrder.order_status = newStatus; populateHeader(); populateTimeline(); populateActionButtons(); alert('Order status updated successfully!'); }
-                    else { alert(data.error || 'Failed to update order status'); populateActionButtons(); }
+                    if (data.success) { currentOrder.order_status = newStatus; populateHeader(); populateTimeline(); populateActionButtons(); Swal.fire({ icon: 'success', title: 'Updated!', text: 'Order status updated successfully!', confirmButtonColor: '#2563eb' }); }
+                    else { Swal.fire({ icon: 'error', title: 'Error', text: data.error || 'Failed to update order status', confirmButtonColor: '#dc2626' }); populateActionButtons(); }
                 })
-                .catch(err => { console.error("Update error:", err); alert('Error updating order status'); populateActionButtons(); });
+                .catch(err => { console.error("Update error:", err); Swal.fire({ icon: 'error', title: 'Error', text: 'Error updating order status', confirmButtonColor: '#dc2626' }); populateActionButtons(); });
         }
-        function startPickup() { if (confirm('Start pickup for this order?')) updateOrderStatus('pickup_in_progress'); }
-        function markPickedUp() { if (confirm('Mark order as picked up?')) updateOrderStatus('picked_up'); }
-        function startDelivery() {
-            if (confirm('Start delivery for this order?')) updateOrderStatus('on_delivery');
+        async function startPickup() { const ok = await Swal.fire({ title: 'Start pickup?', text: 'Start pickup for this order?', icon: 'question', showCancelButton: true, confirmButtonText: 'Yes, Start', confirmButtonColor: '#2563eb', cancelButtonColor: '#6b7280' }); if (ok.isConfirmed) updateOrderStatus('pickup_in_progress'); }
+        async function markPickedUp() { const ok = await Swal.fire({ title: 'Mark as Picked Up?', text: 'Mark order as picked up?', icon: 'question', showCancelButton: true, confirmButtonText: 'Yes', confirmButtonColor: '#16a34a', cancelButtonColor: '#6b7280' }); if (ok.isConfirmed) updateOrderStatus('picked_up'); }
+        async function startDelivery() {
+            const ok = await Swal.fire({ title: 'Start delivery?', text: 'Start delivery for this order?', icon: 'question', showCancelButton: true, confirmButtonText: 'Yes, Start Delivery', confirmButtonColor: '#2563eb', cancelButtonColor: '#6b7280' });
+            if (ok.isConfirmed) updateOrderStatus('on_delivery');
         }
+        async function completeDelivery() { const ok = await Swal.fire({ title: 'Mark as Delivered?', text: 'Mark order as delivered?', icon: 'question', showCancelButton: true, confirmButtonText: 'Yes, Delivered', confirmButtonColor: '#16a34a', cancelButtonColor: '#6b7280' }); if (ok.isConfirmed) updateOrderStatus('delivered'); }
         function completeDelivery() { if (confirm('Mark order as delivered?')) updateOrderStatus('delivered'); }
         function openDelayModal(action) { delayAction = action; document.getElementById("delay-modal").classList.add("active"); document.getElementById("delay-reason").value = ''; }
         function closeDelayModal() { document.getElementById("delay-modal").classList.remove("active"); delayAction = null; }
         function submitDelayReason() {
             const reason = document.getElementById("delay-reason").value.trim();
-            if (!reason) { alert('Please enter a reason for delay'); return; }
+            if (!reason) { Swal.fire({ icon: 'warning', title: 'Missing Reason', text: 'Please enter a reason for delay', confirmButtonColor: '#f59e0b' }); return; }
             const newStatus = delayAction === 'pickup' ? 'pickup_delayed' : 'delivery_delayed';
             closeDelayModal(); updateOrderStatus(newStatus, reason);
         }

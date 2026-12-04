@@ -734,8 +734,14 @@
          let followRider = true; // map follows the rider until the map is dragged
          let trackUserId = null;
          let routeLine = null;
-let customerDest = null;
-let lastRouteFetch = 0; // customer user_id used by the "open full map" button
+         let customerDest = null;
+         let lastRouteFrom = null;
+         let lastRouteTo = null;
+         function distanceKm(a, b) {
+             const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
+             const s = Math.sin(dLat/2)**2 + Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLng/2)**2;
+             return 2 * R * Math.asin(Math.sqrt(s));
+         } 
 
                   // ===== LIPA ONLY - CUSTOMER PINS ONLY, NOT RIDER =====
                   // Rider GPS is allowed anywhere (San Jose, Tanauan, etc.)
@@ -871,28 +877,31 @@ let lastRouteFetch = 0; // customer user_id used by the "open full map" button
              navigator.geolocation.getCurrentPosition(handlePosition, handleGeoError, options);
              gpsWatchId = navigator.geolocation.watchPosition(handlePosition, handleGeoError, options);
          }
-         function updateRouteLine() {
-    if (!map || !riderMarker || !customerDest) return;
-    const now = Date.now();
-    if (now - lastRouteFetch < 10000) return;
-    lastRouteFetch = now;
-    const r = riderMarker.getLatLng();
-    const url = 'https://router.project-osrm.org/route/v1/driving/' + r.lng + ',' + r.lat + ';' + customerDest.lng + ',' + customerDest.lat + '?overview=full&geometries=geojson';
-    fetch(url).then(res => res.json()).then(data => {
-        let latlngs = null;
-        if (data && data.routes && data.routes[0] && data.routes[0].geometry) {
-            latlngs = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
-        } else {
-            latlngs = [[r.lat, r.lng], [customerDest.lat, customerDest.lng]];
-        }
-        if (routeLine) map.removeLayer(routeLine);
-        routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '6, 8' }).addTo(map);
-    }).catch(() => {
-        const latlngs = [[r.lat, r.lng], [customerDest.lat, customerDest.lng]];
-        if (routeLine) map.removeLayer(routeLine);
-        routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '6, 8' }).addTo(map);
-    });
-}
+                // FIXED ROUTING: Same OSRM as Admin/Customer/Rider Order Details, NO straight line
+                function updateRouteLine() {
+             if (!map || !riderMarker || !customerDest) return;
+             const r = riderMarker.getLatLng();
+             const from = { lat: r.lat, lng: r.lng };
+             const to = customerDest;
+             // Only re-route if rider moved >20m
+             if (lastRouteFrom && distanceKm(lastRouteFrom, from) < 0.02 && lastRouteTo && distanceKm(lastRouteTo, to) < 0.02 && routeLine) return;
+             const url = 'https://router.project-osrm.org/route/v1/driving/' + from.lng + ',' + from.lat + ';' + to.lng + ',' + to.lat + '?overview=full&geometries=geojson';
+             fetch(url).then(res => res.json()).then(data => {
+                 if (!data || !data.routes || !data.routes[0] || !data.routes[0].geometry) {
+                     // OSRM failed - KEEP OLD ROUTE, do NOT draw straight line
+                     console.warn('OSRM no route, keeping old route');
+                     return;
+                 }
+                 const latlngs = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+                 if (routeLine) map.removeLayer(routeLine);
+                 routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '6, 8' }).addTo(map);
+                 lastRouteFrom = { lat: from.lat, lng: from.lng };
+                 lastRouteTo = { lat: to.lat, lng: to.lng };
+             }).catch(() => {
+                 // OSRM error - KEEP OLD ROUTE, do NOT draw straight line
+                 console.warn('OSRM fetch failed, keeping old route');
+             });
+         }
 
          function recenterOnRider() {
              followRider = true;

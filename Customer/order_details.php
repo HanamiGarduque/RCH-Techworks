@@ -41,14 +41,7 @@ $userLatCol = pickCol($conn, 'users', ['latitude', 'lat', 'customer_lat']);
 $userLngCol = pickCol($conn, 'users', ['longitude', 'lng', 'customer_lng']);
 
 function getOrderDeliveryAddress($conn, $refillId, $userId, $wrAddrCol) {
-    if ($wrAddrCol) {
-        try {
-            $p = $conn->prepare("SELECT `$wrAddrCol` FROM water_refills WHERE refill_id = :id LIMIT 1");
-            $p->execute([':id' => $refillId]);
-            $a = trim($p->fetchColumn() ?: '');
-            if ($a !== '') return $a;
-        } catch (Exception $e) {}
-    }
+    // FIXED: Customer pin must come from SIGN-UP address in users.address, not order address
     $p = $conn->prepare("SELECT address FROM users WHERE user_id = :uid LIMIT 1");
     $p->execute([':uid' => $userId]);
     return trim($p->fetchColumn() ?: '');
@@ -66,25 +59,20 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
         if ($_GET['action'] === 'rider_location') {
             if (empty($o['rider_id'])) { echo json_encode(['success' => false, 'error' => 'No rider assigned']); exit; }
             $loc = null;
-            // FIX 1: map_location FIRST - Rider/dashboard.php saves here
+            // FIX 1: map_location FIRST - this is what Location/update_rider_location.php now writes
             try {
                 $r = $conn->prepare("SELECT latitude, longitude, updated_at AS created_at FROM map_location WHERE user_id = :uid ORDER BY updated_at DESC LIMIT 1");
                 $r->execute([':uid' => $o['rider_id']]);
                 $loc = $r->fetch(PDO::FETCH_ASSOC);
             } catch (Exception $e) { $loc = null; }
-            // 2nd: rider_location_history
+            // FIXED: Removed rider_location_history - table does NOT exist in DB
+            // 2nd: loc_history fallback - FIXED columns: rider_id + recorded_at
             if (!$loc || $loc['latitude'] === null) {
                 try {
-                    $r = $conn->prepare("SELECT latitude, longitude, timestamp AS created_at FROM rider_location_history WHERE order_id = :oid ORDER BY timestamp DESC LIMIT 1");
-                    $r->execute([':oid' => $o['refill_id']]);
-                    $loc = $r->fetch(PDO::FETCH_ASSOC);
+                    $l = $conn->prepare("SELECT latitude, longitude, recorded_at AS created_at FROM loc_history WHERE rider_id = :uid ORDER BY recorded_at DESC LIMIT 1");
+                    $l->execute([':uid' => $o['rider_id']]);
+                    $loc = $l->fetch(PDO::FETCH_ASSOC);
                 } catch (Exception $e) { $loc = null; }
-            }
-            // 3rd: loc_history fallback
-            if (!$loc || $loc['latitude'] === null) {
-                $l = $conn->prepare("SELECT latitude, longitude, created_at FROM loc_history WHERE user_id = :uid ORDER BY created_at DESC LIMIT 1");
-                $l->execute([':uid' => $o['rider_id']]);
-                $loc = $l->fetch(PDO::FETCH_ASSOC);
             }
             // NO LIPA CHECK FOR RIDER - rider can be in San Jose / anywhere
             
@@ -118,7 +106,7 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
                 exit;
             }
         }
-        // 3) GEOCODE - ORDER delivery address only, Lipa only
+        // 3) GEOCODE - SIGN-UP address only, Lipa only
         $addr = getOrderDeliveryAddress($conn, $o['refill_id'], $o['user_id'], $wrAddrCol);
         // LIPA ONLY: if order address does not say Lipa, do not geocode Manila / other place
         if ($addr !== '' && !isLipaAddressText($addr)) {
@@ -444,26 +432,33 @@ document.addEventListener("DOMContentLoaded", () => {
     customerMarker.setOpacity(0);
     function samePoint(a,b){ if(!a||!b) return false; return Math.abs(a.lat-b.lat)<0.0001 && Math.abs(a.lng-b.lng)<0.0001; }
     let routeLine = null;
-let lastRouteFetch = 0;
+    let lastRouteFrom = null;
+    let lastRouteTo = null;
+    function distanceKm(a, b) {
+        const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
+        const s = Math.sin(dLat/2)**2 + Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLng/2)**2;
+        return 2 * R * Math.asin(Math.sqrt(s));
+    }
+// FIXED ROUTING: OSRM only, NO straight-line fallback, only re-route if rider moved >20m
 function drawRoute(from,to){
     if(!from||!to||samePoint(from,to)) return;
-    const now = Date.now();
-    if(now - lastRouteFetch < 10000) return;
-    lastRouteFetch = now;
+    // Only re-route if rider moved >20m or customer pin changed
+    if(lastRouteFrom && distanceKm(lastRouteFrom, from) < 0.02 && lastRouteTo && distanceKm(lastRouteTo, to) < 0.02 && routeLine) return;
     const url = 'https://router.project-osrm.org/route/v1/driving/' + from.lng + ',' + from.lat + ';' + to.lng + ',' + to.lat + '?overview=full&geometries=geojson';
     fetch(url).then(res => res.json()).then(data => {
-        let latlngs = null;
-        if(data && data.routes && data.routes[0] && data.routes[0].geometry){
-            latlngs = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
-        } else {
-            latlngs = [[from.lat, from.lng], [to.lat, to.lng]];
+        if(!data || !data.routes || !data.routes[0] || !data.routes[0].geometry){
+            // OSRM failed - KEEP OLD ROUTE, do NOT draw straight line
+            console.warn('OSRM no route, keeping old route');
+            return;
         }
+        const latlngs = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
         if(routeLine) map.removeLayer(routeLine);
         routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '6, 8' }).addTo(map);
+        lastRouteFrom = { lat: from.lat, lng: from.lng };
+        lastRouteTo = { lat: to.lat, lng: to.lng };
     }).catch(() => {
-        const latlngs = [[from.lat, from.lng], [to.lat, to.lng]];
-        if(routeLine) map.removeLayer(routeLine);
-        routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '6, 8' }).addTo(map);
+        // OSRM error - KEEP OLD ROUTE, do NOT draw straight line
+        console.warn('OSRM fetch failed, keeping old route');
     });
 }
     function applyCustomerPos(pos, source){
@@ -477,7 +472,7 @@ function drawRoute(from,to){
     }
     async function geocodeClientSide(){
         if(!customerAddress) return false;
-        if(!customerAddress.toLowerCase().includes('lipa')) { applyCustomerPos({lat:13.9411,lng:121.1628}, 'geocoded'); return true; }
+        // FIXED: Removed station fallback - if address is not Lipa, do NOT put pin on station
         const full = customerAddress.trim();
         const attempts = [];
         attempts.push(full + ', Philippines');
