@@ -1048,7 +1048,7 @@
                      latitude: pos.coords.latitude,
                      longitude: pos.coords.longitude,
                      // include user/rider id from session if available in JS:
-                     user_id: <?= json_encode($_SESSION['user_id'] ?? null) ?>
+                        user_id: <?= json_encode($_SESSION['id'] ?? $_SESSION['user_id'] ?? null) ?>
                  };
                  fetch('update_rider_location.php', {
                      method: 'POST',
