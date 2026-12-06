@@ -521,9 +521,7 @@
 
              pickupList.innerHTML = '';
 
-             const orders = deliveryData.pending.pickup[currentPeriodPickup].filter(order =>
-                 order.pickup_datetime.startsWith(today)
-             );
+             const orders = deliveryData.pending.pickup[currentPeriodPickup];
 
              if (!orders.length) {
                  pickupList.innerHTML = `
@@ -579,9 +577,7 @@
 
              deliveryList.innerHTML = '';
 
-             const orders = deliveryData.pending.delivery[currentPeriodDelivery].filter(order =>
-                 order.delivery_datetime.startsWith(today)
-             );
+             const orders = deliveryData.pending.delivery[currentPeriodDelivery];
 
              if (!orders.length) {
                  deliveryList.innerHTML = `
@@ -969,10 +965,7 @@
                      const today = new Date().toISOString().split('T')[0];
 
                      // --- Active ---
-                     const activeOrders = data.active.filter(order =>
-                         order.pickup_datetime.startsWith(today) || order.delivery_datetime.startsWith(today)
-                     );
-
+                     const activeOrders = data.active;
                      if (!activeOrders.length) {
                          activeList.innerHTML = `
                     <div class="flex items-center justify-center h-full">

@@ -9,6 +9,30 @@ $db = $database->getConnect();
 // Handle gallon return/scan
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     header('Content-Type: application/json');
+
+    // --- TRANSACTION QR in Return Scanner: Preview only ---
+if ($_POST['action'] === 'scan_transaction_preview') {
+    header('Content-Type: application/json');
+    $codeValue = trim($_POST['code_value'] ?? '');
+    $s = $db->prepare("SELECT refill_id, order_number, order_status FROM water_refills WHERE order_number = :on LIMIT 1");
+    $s->execute([':on'=>$codeValue]); $o = $s->fetch(PDO::FETCH_ASSOC);
+    if (!$o) { echo json_encode(['success'=>false,'error'=>'Order not found: '.$codeValue]); exit; }
+    if (in_array($o['order_status'], ['processed','assigned','pickup_in_progress','picked_up','on_delivery','delivered'])) { echo json_encode(['success'=>false,'error'=>'This order is already processed.']); exit; }
+    $it = $db->prepare("SELECT gallon_type, gallon_size, gallon_owner, quantity, processed_quantity FROM water_refill_items WHERE refill_id = :rid");
+    $it->execute([':rid'=>$o['refill_id']]);
+    echo json_encode(['success'=>true,'type'=>'transaction','order'=>$o,'items'=>$it->fetchAll(PDO::FETCH_ASSOC)]); exit;
+}
+if ($_POST['action'] === 'confirm_transaction') {
+    header('Content-Type: application/json'); $on = trim($_POST['order_number'] ?? '');
+    $db->beginTransaction();
+    try {
+        $s = $db->prepare("SELECT refill_id FROM water_refills WHERE order_number = :on LIMIT 1"); $s->execute([':on'=>$on]); $o = $s->fetch(PDO::FETCH_ASSOC);
+        if (!$o) throw new Exception("Order not found");
+        $u = $db->prepare("UPDATE water_refill_items SET processed_quantity = quantity WHERE refill_id = :rid AND gallon_owner = 'station'"); $u->execute([':rid'=>$o['refill_id']]);
+        $u2 = $db->prepare("UPDATE water_refills SET order_status = 'processed' WHERE order_number = :on LIMIT 1"); $u2->execute([':on'=>$on]);
+        $db->commit(); echo json_encode(['success'=>true,'message'=>'Whole transaction processed successfully.']);
+    } catch (Exception $e) { $db->rollBack(); echo json_encode(['success'=>false,'error'=>$e->getMessage()]); } exit;
+}
     
     if ($_POST['action'] === 'scan_return') {
         $codeValue = trim($_POST['code_value']);
@@ -305,6 +329,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         }
         
         function processCode(code) {
+            // NEW: Transaction QR - preview + confirm, don't treat as gallon return
+if (code.trim().startsWith('ORD')) {
+    const fd = new FormData(); fd.append('action', 'scan_transaction_preview'); fd.append('code_value', code.trim());
+    fetch(window.location.href, { method:'POST', body: fd }).then(r=>r.json()).then(data=>{
+        if(!data.success){ Swal.fire('Error', data.error, 'error'); setTimeout(()=>{ processingCode=false; },1000); return; }
+        let list = data.items.map(i=>`${i.quantity}x ${i.gallon_type} - ${i.gallon_size} (${i.gallon_owner})`).join('<br>');
+        let total = data.items.reduce((a,b)=>a+parseInt(b.quantity),0);
+        Swal.fire({ title:'Process Whole Transaction?', html:`<b>${data.order.order_number}</b><br><br>${list}<br><br>Total: ${total} gallons`, icon:'question', showCancelButton:true, confirmButtonText:'Yes, Process All', cancelButtonText:'Cancel', confirmButtonColor:'#2563eb' })
+        .then(res=>{ if(res.isConfirmed){ const fd2=new FormData(); fd2.append('action','confirm_transaction'); fd2.append('order_number', data.order.order_number); fetch(window.location.href,{method:'POST',body:fd2}).then(r=>r.json()).then(d=>{ if(d.success) showToast('Success','Whole transaction processed','success'); else Swal.fire('Error', d.error, 'error'); }); } setTimeout(()=>{ processingCode=false; },1000); });
+    }).catch(()=>{ Swal.fire('Error','An error occurred','error'); processingCode=false; });
+    return;
+}
             const formData = new FormData();
             formData.append('action', 'scan_return');
             formData.append('code_value', code);

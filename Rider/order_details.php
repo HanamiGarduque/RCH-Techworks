@@ -382,7 +382,7 @@ let lastRouteTo = null;
         function populateHeader() {
             document.getElementById("order-id").textContent = `#${currentOrder.order_number}`;
             document.getElementById("customer-name").textContent = currentOrder.customer_name;
-            const config = STATUS_CONFIG[currentOrder.order_status];
+            const config = STATUS_CONFIG[currentOrder.order_status] || STATUS_CONFIG['assigned'];
             const badgeEl = document.getElementById("status-badge");
             badgeEl.className = `status-badge ${config.color} text-white`;
             badgeEl.innerHTML = `<i class="bi ${config.icon}"></i><span id="status-text">${config.text}</span>`;
@@ -476,7 +476,7 @@ function goToQRScanner() {
                 { step: 4, label: currentStatus === "delivery_delayed" ? "Delivery Delayed" : "On Delivery", statuses: ["on_delivery", "delivery_delayed"] },
                 { step: 5, label: "Delivered", statuses: ["delivered"] }
             ];
-            const currentStep = STATUS_CONFIG[currentStatus].step;
+            const currentStep = (STATUS_CONFIG[currentStatus] || STATUS_CONFIG['assigned']).step;
             let html = '';
             steps.forEach((item, index) => {
                 const isActive = item.step === currentStep;

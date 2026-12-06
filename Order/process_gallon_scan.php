@@ -43,6 +43,34 @@ try {
     }
     
     $gallon = $gallonStmt->fetch(PDO::FETCH_ASSOC);
+
+    // ===== WRONG-QR CHECK - PASTE STARTS HERE (right after $gallon fetch) =====
+    // 1a. Get open order FIRST so we can check its status
+    $chkOrder = $db->prepare("SELECT refill_id, order_status FROM water_refills WHERE order_number = :on LIMIT 1");
+    $chkOrder->execute([':on' => $orderNumber]);
+    $chkRow = $chkOrder->fetch(PDO::FETCH_ASSOC);
+    if (!$chkRow) {
+        $db->rollBack();
+        echo json_encode(['success' => false, 'message' => 'Order not found.']);
+        exit;
+    }
+    // Block scanning into an already finished order
+    if (in_array($chkRow['order_status'], ['processed','assigned','pickup_in_progress','picked_up','on_delivery','delivered'])) {
+        $db->rollBack();
+        echo json_encode(['success' => false, 'message' => 'This order is already processed. Cannot scan more gallons.']);
+        exit;
+    }
+    // 1b. Block duplicate scan: same physical gallon already used for this same order
+    try {
+        $dup = $db->prepare("SELECT COUNT(*) FROM gallon_activity_logs WHERE ownership_id = :oid AND notes LIKE :on2 AND action_type = 'assigned'");
+        $dup->execute([':oid' => $gallon['ownership_id'], ':on2' => '%'.$orderNumber.'%']);
+        if ($dup->fetchColumn() > 0) {
+            $db->rollBack();
+            echo json_encode(['success' => false, 'message' => 'Wrong QR - This gallon was already scanned for Order '.$orderNumber]);
+            exit;
+        }
+    } catch (Exception $e) { /* if logs table differs, skip duplicate check, don't break scan */ }
+    // ===== WRONG-QR CHECK - PASTE ENDS HERE =====
     
     // Store previous values for activity log
     $previousOwnerId = $gallon['current_owner_id'];
@@ -51,7 +79,7 @@ try {
     // 2. Check if gallon is available
     if ($gallon['status'] !== 'Available' && $gallon['status'] !== 'available') {
         $db->rollBack();
-        echo json_encode(['success' => false, 'message' => 'Gallon is not available.']);
+        echo json_encode(['success' => false, 'message' => 'Gallon is not available. It was already scanned / is In-Use.']);
         exit;
     }
 
@@ -93,7 +121,7 @@ try {
     
     if ($itemStmt->rowCount() === 0) {
         $db->rollBack();
-        echo json_encode(['success' => false, 'message' => 'No matching order item found or all gallons already processed.']);
+        echo json_encode(['success' => false, 'message' => 'Wrong QR - No matching gallon type in this order, or all gallons already processed.']);
         exit;
     }
     
@@ -151,7 +179,6 @@ try {
     $logStmt->bindParam(':notes', $logNotes);
     
     if (!$logStmt->execute()) {
-        // Log error but don't fail the transaction
         error_log('Warning: Failed to create activity log for gallon processing');
     }
 

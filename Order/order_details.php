@@ -178,7 +178,7 @@ $addrSelect = '';
 if ($wrAddrCol) $addrSelect = ", r.`$wrAddrCol` AS order_delivery_address";
 
 $orderQuery = "SELECT 
-    r.refill_id, r.order_number, r.total_amount, r.pickup_datetime, r.delivery_datetime, r.order_status, r.created_at, r.user_id, r.delay_reason,
+    r.refill_id, r.order_number, r.transaction_qr_code, r.transaction_qr_image, r.total_amount, r.pickup_datetime, r.delivery_datetime, r.order_status, r.created_at, r.user_id, r.delay_reason,
     u.name as customer_name, u.phone_number as customer_phone, u.address as customer_address,
     rider.name as rider_name, rider.phone_number as rider_phone,
     cml.latitude AS customer_lat, cml.longitude AS customer_lng $addrSelect
@@ -287,6 +287,35 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                         <div class="lg:col-span-2 space-y-6">
                             <div class="bg-white border rounded-xl shadow-sm p-5">
+                                <!-- TRANSACTION QR BOX -->
+<div class="bg-white border rounded-xl shadow-sm p-5 mb-4">
+    <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-2 text-blue-600 font-semibold"><i class="fas fa-qrcode"></i> Transaction QR Code</div>
+        <span class="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">1 QR = Whole Order</span>
+    </div>
+    <div class="flex items-center gap-4">
+        <?php if (!empty($order['transaction_qr_image'])): ?>
+            <img src="../GallonOwnership/<?= htmlspecialchars($order['transaction_qr_image']) ?>" class="w-32 h-32 border rounded-lg" alt="Transaction QR">
+            <div class="text-sm">
+                <div class="font-mono font-bold"><?= htmlspecialchars($order['order_number']) ?></div>
+                <div class="text-gray-500 mt-1">Scan once to process all gallons in this transaction.</div>
+                <button onclick="window.open('../GallonOwnership/qr_codes/QR-<?= htmlspecialchars($order['order_number']) ?>.png','_blank')" class="mt-2 bg-blue-500 hover:bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs">View / Print QR</button>
+            </div>
+        <?php else: ?>
+            <div class="text-sm text-gray-500">
+                <p>No Transaction QR yet for this order.</p>
+                <button onclick="generateTransactionQR('<?= htmlspecialchars($order['order_number']) ?>')" class="mt-2 bg-blue-500 hover:bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs">Generate Transaction QR</button>
+            </div>
+        <?php endif; ?>
+    </div>
+</div>
+<script>
+function generateTransactionQR(orderNumber){
+  fetch('../GallonOwnership/generate_transaction_QR.php?order_number='+encodeURIComponent(orderNumber))
+    .then(r=>r.json()).then(d=>{ if(d.success) location.reload(); else alert(d.message); });
+}
+</script>
+<!-- END TRANSACTION QR BOX -->
                                 <div class="flex items-center gap-2 text-blue-600 font-semibold mb-3"><i class="fas fa-location-arrow"></i> Real-Time Rider Location</div>
                                 <div class="map-wrap">
                                     <div id="delivery-map" class="w-full h-80 rounded-xl border border-gray-200"></div>

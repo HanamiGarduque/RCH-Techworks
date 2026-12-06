@@ -74,6 +74,9 @@ if ($user_id <= 0 && $refill_id <= 0) {
                         </div>
                     </div>
                 </div>
+                <div class="mt-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
+                    Scan the <b>Transaction QR (<?= htmlspecialchars($order_number) ?>)</b> shown by this customer only. Other orders' QR or Gallon QRs will be rejected.
+                </div>
             </div>
             <div class="px-5 pb-5">
                 <div class="status-message hidden items-center gap-2.5 bg-green-50 border-2 border-green-200 text-green-800 rounded-xl px-4 py-3" id="success-message">
@@ -86,7 +89,7 @@ if ($user_id <= 0 && $refill_id <= 0) {
                 </div>
             </div>
             <div class="px-5 pb-5">
-                <h3 class="text-md font-semibold text-blue-600 mb-3 flex items-center gap-2"><i class="bi bi-qr-code-scan text-blue-600"></i> Point camera at gallon QR code</h3>
+                <h3 class="text-md font-semibold text-blue-600 mb-3 flex items-center gap-2"><i class="bi bi-qr-code-scan text-blue-600"></i> Point camera at Transaction QR code</h3>
                 <div class="relative">
                     <div class="rounded-2xl overflow-hidden bg-black relative shadow-md">
                         <div id="qr-reader"></div>
@@ -105,6 +108,7 @@ if ($user_id <= 0 && $refill_id <= 0) {
                 <div class="bg-white border border-gray-200 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
                     <h3 class="text-sm font-semibold text-gray-900 mb-3 flex items-center gap-2"><i class="bi bi-info-circle-fill text-amber-500"></i> Instructions</h3>
                     <ul class="list-disc pl-5 space-y-2">
+                        <li class="text- text-gray-500 leading-relaxed">Ask customer to show their Transaction QR for this order</li>
                         <li class="text- text-gray-500 leading-relaxed">Hold your device steady</li>
                         <li class="text- text-gray-500 leading-relaxed">Ensure good lighting conditions</li>
                         <li class="text- text-gray-500 leading-relaxed">Center the QR code within the frame</li>
@@ -135,6 +139,31 @@ let html5QrCode = null;
 const REFILL_ID = <?= $refill_id ?>;
 const ORDER_NUMBER = <?= json_encode($order_number) ?>;
 
+// ===== FIXED SCANNING - VALIDATE QR MATCHES THIS ORDER =====
+function extractOrderNumber(raw) {
+    const s = (raw || '').trim();
+    // If QR is a URL like ...?order_number=ORD123, extract ORD...
+    const m = s.match(/ORD[0-9]+/);
+    return m ? m[0] : s;
+}
+function isCorrectQR(raw) {
+    const code = extractOrderNumber(raw);
+    // Must be Transaction QR for THIS order, not GAL-... and not another ORD...
+    if (code.startsWith('GAL')) return { ok: false, reason: 'This is a Gallon QR (GAL-...). Please scan the Transaction QR (ORD...) for this order.' };
+    if (code !== ORDER_NUMBER) return { ok: false, reason: 'Wrong QR - This QR is for Order ' + code + ', not ' + ORDER_NUMBER };
+    return { ok: true, code: code };
+}
+function restartScanner() {
+    // Restart after a wrong scan so rider can try again without reload
+    setTimeout(() => {
+        if (html5QrCode) {
+            try {
+                if (!html5QrCode.isScanning) html5QrCode.start({ facingMode: "environment" }, { fps: 10, qrbox: { width: 200, height: 200 }, aspectRatio: 1.0, videoConstraints: { facingMode: "environment" } }, onScanSuccess, onScanError).catch(()=>{});
+            } catch(e) {}
+        }
+    }, 1500);
+}
+
 function initScanner() {
     html5QrCode = new Html5Qrcode("qr-reader");
     const config = { fps: 10, qrbox: { width: 200, height: 200 }, aspectRatio: 1.0, videoConstraints: { facingMode: "environment" } };
@@ -142,8 +171,21 @@ function initScanner() {
     .catch(err => { console.error("Unable to start scanner", err); showError("Camera access denied or not available"); });
 }
 function onScanSuccess(decodedText, decodedResult) {
+    // ===== FIX: Validate BEFORE accepting =====
+    const check = isCorrectQR(decodedText);
+    if (!check.ok) {
+        // Stop, show red error, do NOT enable Complete, restart scanner
+        if (html5QrCode && html5QrCode.isScanning) html5QrCode.stop();
+        scannedData = null;
+        document.getElementById('complete-btn').disabled = true;
+        showError(check.reason);
+        if (navigator.vibrate) navigator.vibrate([100,50,100]);
+        restartScanner();
+        return;
+    }
+    // Correct QR - accept
     if (html5QrCode && html5QrCode.isScanning) html5QrCode.stop();
-    scannedData = decodedText;
+    scannedData = check.code;
     document.getElementById('success-message').style.display = 'flex';
     document.getElementById('error-message').style.display = 'none';
     document.getElementById('complete-btn').disabled = false;
@@ -155,27 +197,33 @@ function showError(message) {
     document.getElementById('error-text').innerText = message;
     document.getElementById('error-message').style.display = 'flex';
     document.getElementById('success-message').style.display = 'none';
-    setTimeout(() => { document.getElementById('error-message').style.display = 'none'; }, 3000);
+    setTimeout(() => { document.getElementById('error-message').style.display = 'none'; }, 4000);
 }
 function manualEntry() {
-    const code = prompt("Enter gallon QR code manually:");
+    const code = prompt("Enter Transaction QR code manually (ORD...):");
     if (code && code.trim()) {
-        scannedData = code.trim();
+        const check = isCorrectQR(code.trim());
+        if (!check.ok) { showError(check.reason); return; }
+        scannedData = check.code;
         document.getElementById('success-message').style.display = 'flex';
+        document.getElementById('error-message').style.display = 'none';
         document.getElementById('complete-btn').disabled = false;
         if (html5QrCode && html5QrCode.isScanning) html5QrCode.stop();
     }
 }
 
-// ===== FIXED: NOW REALLY SAVES TO DB =====
+// ===== FIXED: NOW REALLY SAVES TO DB + RE-CHECKS QR =====
 function completeDelivery() {
     if (!scannedData) { showError("Please scan a QR code first"); return; }
+    // Double-check before sending - blocks tampered / bypassed scans
+    const check = isCorrectQR(scannedData);
+    if (!check.ok) { showError(check.reason); scannedData = null; document.getElementById('complete-btn').disabled = true; restartScanner(); return; }
     const btn = document.getElementById('complete-btn');
     btn.disabled = true;
     btn.innerHTML = '<div class="loading-spinner"></div> Processing...';
 
     const formData = new FormData();
-    formData.append('refill_id', REFILL_ID); // from ?refill_id= in URL
+    formData.append('refill_id', REFILL_ID);
     formData.append('order_number', ORDER_NUMBER);
     formData.append('new_status', 'delivered');
     formData.append('qr_code', scannedData);

@@ -374,6 +374,13 @@ $db = $database->getConnect();
     function handleDecodedCode(qrValue) {
       codeValue.innerText = qrValue;
       cameraStatus.textContent = "✅ QR Code Scanned Successfully!";
+        // NEW: Transaction QR - show order info, not gallon info
+  if (qrValue.trim().startsWith('ORD')) {
+    codeOwner.innerText = "Transaction QR";
+    codeType.innerText = "Whole Order - " + qrValue;
+    codeStatus.innerText = "Open Process Order to process all gallons at once";
+    return;
+  }
 
       fetch("fetch_qr.php", {
           method: "POST",
