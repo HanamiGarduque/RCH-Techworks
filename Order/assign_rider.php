@@ -89,7 +89,7 @@ try {
     $riderEmail = $rider['email'];
     $riderFullName = $rider['name'];
 
-    $newStatus = $order['order_status'] === 'pending' ? 'assigned' : $order['order_status'];
+    $newStatus = 'assigned';
     
     $updateQuery = "UPDATE water_refills 
                     SET rider_id = :rider_id, 

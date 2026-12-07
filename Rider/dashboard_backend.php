@@ -66,7 +66,7 @@ try {
         JOIN users u ON w.user_id = u.user_id
         LEFT JOIN map_location m ON u.user_id = m.user_id
         WHERE w.rider_id = :rider_id 
-        AND w.order_status IN ('pickup_in_progress', 'picked_up', 'on_delivery')
+        AND order_status IN ('assigned','pickup_in_progress','picked_up','on_delivery')
         ORDER BY w.pickup_datetime ASC, w.delivery_datetime ASC
     ";
     

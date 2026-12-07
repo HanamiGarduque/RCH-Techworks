@@ -93,6 +93,7 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
                     $r->execute([':id' => $idVal]);
                     $row = $r->fetch(PDO::FETCH_ASSOC);
                     if ($row && $row['latitude'] !== null && $row['longitude'] !== null && !empty($row['created_at'])) {
+                        // keep whichever source has the NEWEST timestamp
                         if (!$loc || strtotime($row['created_at']) > strtotime($loc['created_at'])) {
                             $loc = $row;
                         }
@@ -109,7 +110,7 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
             exit;
         }
 
-        // ---- customer_location - MERGED: pin first, then order address, then sign-up address ----
+        // ---- customer_location - MERGED: pin first, then sign-up address ----
         // 1) Pin customer set in Customer/profile.php (map_location)
         $p = $db->prepare("SELECT latitude, longitude FROM map_location WHERE user_id = :uid ORDER BY updated_at DESC LIMIT 1");
         $p->execute([':uid' => $o['user_id']]);
@@ -128,16 +129,14 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
                 exit;
             }
         }
-        // 3) Geocode: ORDER delivery address first (hers), then SIGN-UP address (yours)
+        // 3) SIGN-UP ADDRESS ONLY - users.address, geocoded
         $signupAddr = '';
         try {
             $pa = $db->prepare("SELECT address FROM users WHERE user_id = :uid LIMIT 1");
             $pa->execute([':uid' => $o['user_id']]);
             $signupAddr = trim($pa->fetchColumn() ?: '');
         } catch (Exception $e) {}
-        $orderAddr = getOrderDeliveryAddress($db, $o['refill_id'], $o['user_id'], $wrAddrCol);
-        $geoAddr = ($orderAddr !== '') ? $orderAddr : $signupAddr;
-        $signupAddr = $geoAddr;
+        if ($signupAddr === '') $signupAddr = getOrderDeliveryAddress($db, $o['refill_id'], $o['user_id'], $wrAddrCol);
         if ($signupAddr !== '') {
             $attempts = [];
             $attempts[] = $signupAddr . ', Philippines';
@@ -179,7 +178,7 @@ $addrSelect = '';
 if ($wrAddrCol) $addrSelect = ", r.`$wrAddrCol` AS order_delivery_address";
 
 $orderQuery = "SELECT 
-    r.refill_id, r.order_number, r.total_amount, r.pickup_datetime, r.delivery_datetime, r.order_status, r.created_at, r.user_id, r.delay_reason,
+    r.refill_id, r.order_number, r.transaction_qr_code, r.transaction_qr_image, r.total_amount, r.pickup_datetime, r.delivery_datetime, r.order_status, r.created_at, r.user_id, r.delay_reason,
     u.name as customer_name, u.phone_number as customer_phone, u.address as customer_address,
     rider.name as rider_name, rider.phone_number as rider_phone,
     cml.latitude AS customer_lat, cml.longitude AS customer_lng $addrSelect
@@ -288,6 +287,35 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                         <div class="lg:col-span-2 space-y-6">
                             <div class="bg-white border rounded-xl shadow-sm p-5">
+                                <!-- TRANSACTION QR BOX -->
+<div class="bg-white border rounded-xl shadow-sm p-5 mb-4">
+    <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-2 text-blue-600 font-semibold"><i class="fas fa-qrcode"></i> Transaction QR Code</div>
+        <span class="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">1 QR = Whole Order</span>
+    </div>
+    <div class="flex items-center gap-4">
+        <?php if (!empty($order['transaction_qr_image'])): ?>
+            <img src="../GallonOwnership/<?= htmlspecialchars($order['transaction_qr_image']) ?>" class="w-32 h-32 border rounded-lg" alt="Transaction QR">
+            <div class="text-sm">
+                <div class="font-mono font-bold"><?= htmlspecialchars($order['order_number']) ?></div>
+                <div class="text-gray-500 mt-1">Scan once to process all gallons in this transaction.</div>
+                <button onclick="window.open('../GallonOwnership/qr_codes/QR-<?= htmlspecialchars($order['order_number']) ?>.png','_blank')" class="mt-2 bg-blue-500 hover:bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs">View / Print QR</button>
+            </div>
+        <?php else: ?>
+            <div class="text-sm text-gray-500">
+                <p>No Transaction QR yet for this order.</p>
+                <button onclick="generateTransactionQR('<?= htmlspecialchars($order['order_number']) ?>')" class="mt-2 bg-blue-500 hover:bg-blue-600 text-white px-3 py-1.5 rounded-lg text-xs">Generate Transaction QR</button>
+            </div>
+        <?php endif; ?>
+    </div>
+</div>
+<script>
+function generateTransactionQR(orderNumber){
+  fetch('../GallonOwnership/generate_transaction_QR.php?order_number='+encodeURIComponent(orderNumber))
+    .then(r=>r.json()).then(d=>{ if(d.success) location.reload(); else alert(d.message); });
+}
+</script>
+<!-- END TRANSACTION QR BOX -->
                                 <div class="flex items-center gap-2 text-blue-600 font-semibold mb-3"><i class="fas fa-location-arrow"></i> Real-Time Rider Location</div>
                                 <div class="map-wrap">
                                     <div id="delivery-map" class="w-full h-80 rounded-xl border border-gray-200"></div>
@@ -311,8 +339,8 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                                     <table class="w-full text-sm">
                                         <thead><tr class="text-gray-600 border-b"><th class="text-left pb-2 px-2">Product</th><th class="text-center pb-2 px-2">Owner</th><th class="text-center pb-2 px-2">Qty</th><th class="text-right pb-2 px-2">Unit</th><th class="text-right pb-2 px-2">Total</th></tr></thead>
                                         <tbody>
-                                            <?php foreach ($orderItems as $idx => $item): ?>
-                                                <tr class="<?= $idx < count($orderItems) - 1 ? 'border-b' : '' ?>">
+                                            <?php foreach ($orderItems as $item): ?>
+                                                <tr class="<?= $i < count($orderItems) - 1 ? 'border-b' : '' ?>">
                                                     <td class="py-3 px-2"><?= htmlspecialchars($item['item_name'] ?: ($item['gallon_type'] . ' - ' . $item['gallon_size'])) ?></td>
                                                     <td class="text-center px-2"><span class="inline-block px-2 py-1 text-xs font-semibold rounded-full <?= $item['gallon_owner'] === 'station' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700' ?>"><?= ucfirst($item['gallon_owner']) ?></span></td>
                                                     <td class="text-center font-semibold px-2"><?= $item['quantity'] ?></td>
@@ -476,6 +504,7 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
             const orderStatus = <?= json_encode($order['order_status']) ?>;
             const STATION = { lat: <?= json_encode((float)($STATION_LAT ?? 13.947893107073183)) ?>, lng: <?= json_encode((float)($STATION_LNG ?? 121.13389236718267)) ?>, name: <?= json_encode($STATION_NAME ?? 'RCH Water Station') ?> };
 
+            // Route origin: station when out for delivery, otherwise the rider's live position (pickup phase)
             function routeOrigin() {
                 if (orderStatus === 'on_delivery') return STATION;
                 return riderPos;
@@ -495,7 +524,9 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
             const customerIcon = L.divIcon({ className: '', html: '<div class="customer-pin"><i class="bi bi-house-fill"></i></div>', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -15] });
             const riderIcon = L.divIcon({ className: '', html: '<div class="rider-pulse"><div class="dot"><i class="bi bi-truck"></i></div></div>', iconSize: [36, 36], iconAnchor: [18, 18], popupAnchor: [0, -18] });
 
+            // 1) STORE - always visible
             L.marker([STATION.lat, STATION.lng], { icon: stationIcon }).addTo(map).bindPopup(`<div style="text-align:center;min-width:150px;"><strong style="color:#2563eb;font-size:14px;">🏢 RCH Water Station</strong><br><small style="color:#6b7280;"><?= htmlspecialchars($STATION_ADDRESS) ?></small></div>`);
+            // 2) CUSTOMER - draggable so admin can fix exact house
             const customerMarker = L.marker([STATION.lat, STATION.lng], { icon: customerIcon, draggable: true }).addTo(map).bindPopup(`<div style="text-align:center;min-width:180px;"><strong style="color:#16a34a;font-size:14px;">📍 Customer Location</strong><br><small style="color:#6b7280;"><?= htmlspecialchars($deliveryAddress) ?></small><br><small style="color:#2563eb;">Drag this pin to the exact house to fix it</small></div>`);
             customerMarker.setOpacity(0);
 
@@ -525,12 +556,15 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                 if (riderPos && distanceKm(pos, riderPos) > 500) return false;
                 return true;
             }
+            // FIXED ROUTING: OSRM only, NO straight-line fallback, only re-route if rider moved >20m
             function drawRoute(from, to) {
                 if (!from || !to || samePoint(from, to)) return;
+                // Only re-route if rider moved >20m or customer pin changed - prevents flicker / straight-line jumps
                 if (lastRouteFrom && distanceKm(lastRouteFrom, from) < 0.02 && lastRouteTo && distanceKm(lastRouteTo, to) < 0.02 && routeLine) return;
                 const url = 'https://router.project-osrm.org/route/v1/driving/' + from.lng + ',' + from.lat + ';' + to.lng + ',' + to.lat + '?overview=full&geometries=geojson';
                 fetch(url).then(res => res.json()).then(data => {
                     if (!data || !data.routes || !data.routes[0] || !data.routes[0].geometry) {
+                        // OSRM failed - KEEP OLD ROUTE, do NOT draw straight line
                         console.warn('OSRM no route, keeping old route');
                         return;
                     }
@@ -540,6 +574,7 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                     lastRouteFrom = { lat: from.lat, lng: from.lng };
                     lastRouteTo = { lat: to.lat, lng: to.lng };
                 }).catch(() => {
+                    // OSRM error - KEEP OLD ROUTE, do NOT draw straight line
                     console.warn('OSRM fetch failed, keeping old route');
                 });
             }
@@ -547,6 +582,7 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                 if (!pos) return;
                 if (samePoint(pos, STATION)) return;
                 customerPos = pos; customerResolved = true; customerMarker.setLatLng([pos.lat, pos.lng]); customerMarker.setOpacity(1);
+                // REMOVED: no station -> customer blue dashed line
                 if (routeOrigin()) drawRoute(routeOrigin(), customerPos);
                 if (firstFit) { map.fitBounds(L.latLngBounds([L.latLng(STATION.lat, STATION.lng), L.latLng(customerPos.lat, customerPos.lng)]).pad(0.25)); firstFit = false; }
             }
