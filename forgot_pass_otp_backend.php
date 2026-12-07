@@ -6,12 +6,12 @@ header('Content-Type: application/json');
 ini_set('display_errors', 1);
 error_reporting(E_ALL);
 
-require_once __DIR__ . '/Database/db_connection.php';
+require_once __DIR__ . '/env.php';
 
 $database = new Database();
 $db = $database->getConnect();
 
-$API_TOKEN = "SMS API Key"; // Replace with your actual sms API token
+$API_TOKEN = env('IPROG_SMS_API_TOKEN'); 
 
 // Function to send SMS via iProg API (same as signup)
 function sendSMS($phone, $message, $api_token)

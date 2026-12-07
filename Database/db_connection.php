@@ -1,11 +1,21 @@
 <?php
+require_once __DIR__ . '/../env.php';
+
 class Database {
-    private $host = 'localhost';
-    private $port = '3307';
-    private $dbName = 'water_delivery_system';
-    private $username = 'root';
-    private $password = '';
+    private $host;
+    private $port;
+    private $dbName;
+    private $username;
+    private $password;
     private $conn;
+
+    public function __construct() {
+        $this->host     = env('DB_HOST', 'localhost');
+        $this->port     = env('DB_PORT', '3306');
+        $this->dbName   = env('DB_NAME');
+        $this->username = env('DB_USER', 'root');
+        $this->password = env('DB_PASS', '');
+    }
 
     public function getConnect() {
         $this->conn = null;
@@ -18,7 +28,6 @@ class Database {
             );
             $this->conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         } catch (PDOException $e) {
-            // Log error instead of echoing it
             error_log("Database connection error: " . $e->getMessage());
             throw $e;
         }
