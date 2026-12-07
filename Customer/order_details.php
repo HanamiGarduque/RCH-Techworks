@@ -200,10 +200,7 @@ $deliveryDateTime = $orderData['delivery_datetime'] ? date('F d, Y | h:i A', str
 $pickupDateTime = $orderData['pickup_datetime'] ? date('F d, Y | h:i A', strtotime($orderData['pickup_datetime'])) : 'Pending';
 $subtotal = 0;
 foreach ($orderItems as $item) { $subtotal += $item['subtotal']; }
-$totalCost = $orderData['total_amount'];
-$deliveryFee = 40.00;
-$taxRate = 0.08;
-$taxAmount = ($subtotal * $taxRate);
+$total = $subtotal; 
 function formatCurrency($amount) { return '₱' . number_format($amount, 2); }
 $statusColors = ['Pending' => 'text-yellow-600 bg-yellow-50','Assigned' => 'text-blue-600 bg-blue-50','Confirmed' => 'text-blue-600 bg-blue-50','On delivery' => 'text-purple-600 bg-purple-50','Delivered' => 'text-green-600 bg-green-50','Cancelled' => 'text-red-600 bg-red-50'];
 $statusColor = $statusColors[$orderStatus] ?? 'text-gray-600 bg-gray-50';
@@ -303,9 +300,7 @@ $showMap = in_array(strtolower($orderData['order_status']), ['assigned','pickup_
                                     </div>
                                     <div class="mt-6 pt-4 border-t space-y-2">
                                         <div class="flex justify-between text-sm"><span class="text-gray-600">Subtotal</span><span class="text-gray-800"><?= formatCurrency($subtotal) ?></span></div>
-                                        <div class="flex justify-between text-sm"><span class="text-gray-600">Tax (<?= $taxRate * 100 ?>%)</span><span class="text-gray-800"><?= formatCurrency($taxAmount) ?></span></div>
-                                        <div class="flex justify-between text-sm"><span class="text-gray-600">Delivery Fee</span><span class="text-gray-800"><?= formatCurrency($deliveryFee) ?></span></div>
-                                        <div class="flex justify-between pt-3 border-t-2 text-lg font-bold"><span class="text-gray-800">Total</span><span class="text-blue-600"><?= formatCurrency($totalCost) ?></span></div>
+                                        <div class="flex justify-between pt-3 border-t-2 text-lg font-bold"><span class="text-gray-800">Total</span><span class="text-blue-600"><?= formatCurrency($total) ?></span></div>
                                     </div>
                                 </div>
                             </div>

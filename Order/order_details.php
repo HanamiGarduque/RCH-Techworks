@@ -188,9 +188,7 @@ foreach ($stationGallons as $item) {
     $processed = $item['processed_quantity'] ?? 0;
     if ($processed < $item['quantity']) { $allGallonsProcessed = false; break; }
 }
-$subtotal = array_sum(array_column($orderItems, 'subtotal'));
-$taxRate = 0.00; $taxAmount = $subtotal * $taxRate; $deliveryFee = 0.00; $totalCost = $subtotal + $taxAmount + $deliveryFee;
-function formatCurrency($amount) { return '₱' . number_format($amount, 2); }
+$subtotal = array_sum(array_column($orderItems, 'subtotal'));function formatCurrency($amount) { return '₱' . number_format($amount, 2); }
 
 $ridersQuery = "SELECT user_id, name, phone_number FROM users WHERE role = 'rider' AND status = 'active' ORDER BY name ASC";
 $ridersStmt = $db->prepare($ridersQuery);
@@ -332,8 +330,6 @@ function generateTransactionQR(orderNumber){
                                 </div>
                                 <div class="mt-4 text-sm space-y-2 pt-4 border-t">
                                     <div class="flex justify-between"><span class="text-gray-500">Subtotal</span><span><?= formatCurrency($subtotal) ?></span></div>
-                                    <div class="flex justify-between"><span class="text-gray-500">Tax (<?= $taxRate * 100 ?>%)</span><span><?= formatCurrency($taxAmount) ?></span></div>
-                                    <div class="flex justify-between"><span class="text-gray-500">Delivery Fee</span><span><?= formatCurrency($deliveryFee) ?></span></div>
                                     <div class="flex justify-between pt-3 text-lg font-semibold border-t"><span>Total Cost</span><span class="text-blue-600"><?= formatCurrency($order['total_amount']) ?></span></div>
                                 </div>
                             </div>

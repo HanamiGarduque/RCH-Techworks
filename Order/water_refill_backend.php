@@ -70,6 +70,51 @@ try {
     // Begin database transaction
     $db->beginTransaction();
 
+    // --- AUTHORITATIVE PRICING: ignore client unitPrice/subtotal/total_amount ---
+    $priceMap = [
+        'Round|18.9L' => 'Refill (18.9L RG)',
+        'Slim|20L'    => 'Refill (20L SG)',
+        'Slim|10L'    => 'Refill (10L SG)',
+    ];
+
+$recalculatedTotal = 0;
+$validatedItems = [];
+
+foreach ($data['orders'] as $item) {
+    $qty = (int)($item['quantity'] ?? 0);
+    if ($qty < 1 || $qty > 100) {
+        throw new Exception('Invalid quantity.');
+    }
+
+    $key = ($item['type'] ?? '') . '|' . ($item['size'] ?? '');
+    if (!isset($priceMap[$key])) {
+        throw new Exception('Invalid gallon type/size.');
+    }
+    $inventoryName = $priceMap[$key];
+
+    $priceStmt = $db->prepare("SELECT item_id, price FROM inventory WHERE item_name = :name LIMIT 1");
+    $priceStmt->execute([':name' => $inventoryName]);
+    $real = $priceStmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$real) {
+        throw new Exception("Product not found: $inventoryName");
+    }
+
+    $realPrice = (float)$real['price'];
+    $realSubtotal = $realPrice * $qty;
+    $recalculatedTotal += $realSubtotal;
+
+    $validatedItems[] = [
+        'product_id' => (int)$real['item_id'],
+        'type' => $item['type'],
+        'size' => $item['size'],
+        'quantity' => $qty,
+        'unit_price' => $realPrice,
+        'subtotal' => $realSubtotal,
+        'gallonOwner' => in_array($item['gallonOwner'] ?? 'customer', ['station','customer'], true) ? $item['gallonOwner'] : 'customer'
+    ];
+}
+
     // Insert main refill order
     $stmt = $db->prepare("
         INSERT INTO water_refills
@@ -97,7 +142,7 @@ try {
     $stmt->execute([
         ':user_id' => $data['user_id'],
         ':order_number' => $data['order_number'],
-        ':total_amount' => $data['total_amount'],
+        ':total_amount' => $recalculatedTotal, 
         ':pickup_datetime' => $data['pickup_datetime'],
         ':delivery_datetime' => $data['delivery_datetime'],
         ':order_status' => $data['order_status']
@@ -105,68 +150,45 @@ try {
 
     $refill_id = $db->lastInsertId();
 
-    // Insert refill order items
-    $itemStmt = $db->prepare("
-        INSERT INTO water_refill_items
-        (
-            refill_id,
-            product_id,
-            gallon_type,
-            gallon_size,
-            quantity,
-            unit_price,
-            subtotal,
-            gallon_owner
-        )
-        VALUES
-        (
-            :refill_id,
-            :product_id,
-            :type,
-            :size,
-            :quantity,
-            :unit_price,
-            :subtotal,
-            :gallon_owner
-        )
-    ");
+        // Insert refill order items
+        $itemStmt = $db->prepare("
+            INSERT INTO water_refill_items
+            (
+                refill_id,
+                product_id,
+                gallon_type,
+                gallon_size,
+                quantity,
+                unit_price,
+                subtotal,
+                gallon_owner
+            )
+            VALUES
+            (
+                :refill_id,
+                :product_id,
+                :type,
+                :size,
+                :quantity,
+                :unit_price,
+                :subtotal,
+                :gallon_owner
+            )
+        ");
 
-    foreach ($data['orders'] as $item) {
-        $itemRequiredFields = [
-            'productId',
-            'type',
-            'size',
-            'quantity',
-            'unitPrice',
-            'subtotal'
-        ];
-
-        foreach ($itemRequiredFields as $field) {
-            if (!isset($item[$field])) {
-                throw new Exception(
-                    "Missing order item field: {$field}"
-                );
-            }
+        foreach ($validatedItems as $item) {
+            $itemStmt->execute([
+                ':refill_id' => $refill_id,
+                ':product_id' => $item['product_id'],
+                ':type' => $item['type'],
+                ':size' => $item['size'],
+                ':quantity' => $item['quantity'],
+                ':unit_price' => $item['unit_price'],
+                ':subtotal' => $item['subtotal'],
+                ':gallon_owner' => $item['gallonOwner']
+            ]);
         }
-
-        $gallonOwner = $item['gallonOwner'] ?? 'customer';
-
-        if (!in_array($gallonOwner, ['station', 'customer'], true)) {
-            $gallonOwner = 'customer';
-        }
-
-        $itemStmt->execute([
-            ':refill_id' => $refill_id,
-            ':product_id' => $item['productId'],
-            ':type' => $item['type'],
-            ':size' => $item['size'],
-            ':quantity' => $item['quantity'],
-            ':unit_price' => $item['unitPrice'],
-            ':subtotal' => $item['subtotal'],
-            ':gallon_owner' => $gallonOwner
-        ]);
-    }
-
+    
     // Prepare notification details
     $adminTitle = 'New Customer Refill Order';
     $adminMessage =
@@ -177,7 +199,7 @@ try {
     $customerMessage =
         "Your water refill order has been placed successfully! Order #" .
         $data['order_number'] .
-        " — Total: PHP " . $data['total_amount'] . '.';
+        " — Total: PHP " . $recalculatedTotal . '.';
 
     $adminLink =
         'Order/order_details.php?order_number=' .
@@ -250,7 +272,7 @@ try {
         notifyAdminNewOrder(
             $refill_id,
             $customer['name'],
-            $data['total_amount'],
+            $recalculatedTotal,
             $data['pickup_datetime'],
             $data['delivery_datetime']
         );
@@ -277,7 +299,7 @@ try {
             $customer['email'],
             $customer['name'],
             $refill_id,
-            $data['total_amount'],
+            $recalculatedTotal,
             $data['pickup_datetime'],
             $data['delivery_datetime']
         );
