@@ -98,7 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
             
         } elseif ($action === 'update_location') {
-            $latitude = floatval($_POST['latitude']);
+            $latitude  = floatval($_POST['latitude']);
             $longitude = floatval($_POST['longitude']);
 
             // ===== LIPA ONLY: block pin outside Lipa =====
@@ -107,30 +107,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit();
             }
 
-            // Check if location exists
+            $house    = trim($_POST['house_no'] ?? '');
+            $street   = trim($_POST['street'] ?? '');
+            $barangay = trim($_POST['barangay'] ?? '');
+
+            if ($house === '') {
+                echo json_encode(['success' => false, 'message' => 'House number is required']);
+                exit();
+            }
+
+            $db->beginTransaction();
+
+            // 1) Save the pin
             $stmt = $db->prepare("SELECT loc_id FROM map_location WHERE user_id = ?");
             $stmt->execute([$user_id]);
-            $location = $stmt->fetch();
-
-            if ($location) {
-                $stmt = $db->prepare("
-                    UPDATE map_location 
-                    SET latitude = ?, longitude = ?, updated_at = NOW() 
-                    WHERE user_id = ?
-                ");
+            if ($stmt->fetch()) {
+                $stmt = $db->prepare("UPDATE map_location SET latitude = ?, longitude = ?, updated_at = NOW() WHERE user_id = ?");
                 $stmt->execute([$latitude, $longitude, $user_id]);
             } else {
-                $stmt = $db->prepare("
-                    INSERT INTO map_location (user_id, latitude, longitude, created_at, updated_at) 
-                    VALUES (?, ?, ?, NOW(), NOW())
-                ");
+                $stmt = $db->prepare("INSERT INTO map_location (user_id, latitude, longitude, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())");
                 $stmt->execute([$user_id, $latitude, $longitude]);
             }
 
-            echo json_encode(['success' => true, 'message' => 'Location updated successfully']);
+            // 2) Sync Address Information from the pin
+            if ($street !== '' || $barangay !== '') {
+                $address = "$house, $street, $barangay, Lipa City, Batangas 4217";
+                $stmt = $db->prepare("UPDATE users SET address = ?, updated_at = NOW() WHERE user_id = ?");
+                $stmt->execute([$address, $user_id]);
+            }
+
+            $db->commit();
+            echo json_encode(['success' => true, 'message' => 'Location and address updated successfully']);
             exit();
         }
-    } catch (Exception $e) {
+        } catch (Exception $e) {
+        if ($db->inTransaction()) $db->rollBack();
         echo json_encode(['success' => false, 'message' => 'An error occurred: ' . $e->getMessage()]);
         exit();
     }
@@ -638,6 +649,14 @@ $address_parts = explode(', ', $user['address']);
                         <p id="pinStatus" class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-3">
                             We only deliver in Lipa City. Drag the map to place the pin, or tap the <i class="bi bi-crosshair"></i> button to use your current location.
                         </p>
+                        <div class="mb-3">
+                            <label class="block text-xs font-semibold text-gray-600 mb-1">
+                                House No. / Lot / Unit <span class="text-red-500">*</span>
+                            </label>
+                            <input type="text" id="pinHouse" placeholder="e.g. 116"
+                                oninput="setConfirmEnabled(pinValid)"
+                                class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent">
+                        </div>
                         <p class="text-xs text-gray-500 mb-4">
                             <span class="font-semibold">Coordinates:</span>
                             <span id="selectedCoords">-</span>
@@ -797,6 +816,7 @@ $address_parts = explode(', ', $user['address']);
 
         function openMapModal() {
             document.getElementById("mapModal").classList.remove("hidden");
+            document.getElementById("pinHouse").value = currentAddress.house;
             setTimeout(initMap, 100);
         }
 
@@ -806,11 +826,13 @@ $address_parts = explode(', ', $user['address']);
         }
 
         function setConfirmEnabled(enabled) {
-            const btn = document.getElementById('confirmLocBtn');
-            btn.disabled = !enabled;
-            btn.classList.toggle('opacity-50', !enabled);
-            btn.classList.toggle('cursor-not-allowed', !enabled);
             pinValid = enabled;
+            const house = document.getElementById('pinHouse').value.trim();
+            const ok = enabled && house !== '';
+            const btn = document.getElementById('confirmLocBtn');
+            btn.disabled = !ok;
+            btn.classList.toggle('opacity-50', !ok);
+            btn.classList.toggle('cursor-not-allowed', !ok);
         }
 
         function setStatus(type, html) {
@@ -962,6 +984,9 @@ $address_parts = explode(', ', $user['address']);
         async function saveLocation() {
             if (!pinValid || pinLat === null || !isInLipa(pinLat, pinLng)) return;
 
+            const house = document.getElementById('pinHouse').value.trim();
+            if (!house) return;
+
             Swal.fire({ title: 'Saving location...', text: 'Updating your address too',
                 allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
@@ -970,7 +995,7 @@ $address_parts = explode(', ', $user['address']);
             formData.append('action', 'update_location');
             formData.append('latitude', pinLat);
             formData.append('longitude', pinLng);
-            formData.append('house_no', (geo && geo.house)    || currentAddress.house);
+            formData.append('house_no', (house)    || currentAddress.house);
             formData.append('street',   (geo && geo.street)   || currentAddress.street);
             formData.append('barangay', (geo && geo.barangay) || currentAddress.barangay);
 
