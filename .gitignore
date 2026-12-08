@@ -1,12 +1,11 @@
 # Composer dependencies
 /vendor/
 
-# Local env - NEVER commit, contains Brevo API key
+# Local env - NEVER commit, contains API keys and DB credentials
 .env
 
 # Logs / debug
 *.log
-session_debug.log
 
 # Generated QR codes - keep locally, don't push
 GallonOwnership/qr_codes/

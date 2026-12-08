@@ -1,6 +1,6 @@
 <?php
 session_start();
-require_once 'Database/db_connection.php';
+require_once __DIR__ . '/env.php';
 
 $database = new Database();
 $db = $database->getConnect();
@@ -80,8 +80,8 @@ if (isset($_POST['resend'])) {
 
     $reg['otp'] = rand(100000, 999999);
     $reg['otp_sent_at'] = time();
-
-    $api_token = "SMS API Key";  // Replace with your actual sms API token
+    
+    $api_token = env('IPROG_SMS_API_TOKEN'); 
 
     $data = [
         'api_token'    => $api_token,

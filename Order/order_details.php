@@ -45,27 +45,6 @@ function getOrderDeliveryAddress($db, $refillId, $userId, $wrAddrCol) {
     return trim($p->fetchColumn() ?: '');
 }
 
-// POST: save_customer_pin - admin drags customer pin to correct house
-if (isset($_POST['action']) && $_POST['action'] === 'save_customer_pin') {
-    header('Content-Type: application/json; charset=utf-8');
-    $on = $_POST['order_number'] ?? '';
-    $lat = floatval($_POST['latitude'] ?? 0);
-    $lng = floatval($_POST['longitude'] ?? 0);
-    if (!$on || !$lat || !$lng) { echo json_encode(['success'=>false,'message'=>'Missing data']); exit; }
-    try {
-        if ($wrLatCol && $wrLngCol) {
-            $u = $db->prepare("UPDATE water_refills SET `$wrLatCol` = :lat, `$wrLngCol` = :lng WHERE order_number = :on LIMIT 1");
-            $u->execute([':lat'=>$lat, ':lng'=>$lng, ':on'=>$on]);
-        }
-        if ($userLatCol && $userLngCol) {
-            $u2 = $db->prepare("UPDATE users u JOIN water_refills r ON r.user_id = u.user_id SET u.`$userLatCol` = :lat, u.`$userLngCol` = :lng WHERE r.order_number = :on LIMIT 1");
-            $u2->execute([':lat'=>$lat, ':lng'=>$lng, ':on'=>$on]);
-        }
-        echo json_encode(['success'=>true]);
-    } catch (Exception $e) { echo json_encode(['success'=>false,'message'=>$e->getMessage()]); }
-    exit;
-}
-
 // GET: rider_location / customer_location
 if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'customer_location'], true)) {
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
@@ -193,7 +172,7 @@ $stmt->bindParam(':order_number', $orderNumber);
 $stmt->execute();
 $order = $stmt->fetch(PDO::FETCH_ASSOC);
 if (!$order) { header('Location: customer_orders.php'); exit; }
-$deliveryAddress = !empty($order['order_delivery_address']) ? $order['order_delivery_address'] : $order['customer_address'];
+$deliveryAddress = $order['customer_address'] ?: ($order['order_delivery_address'] ?? '');
 $signupAddress = $order['customer_address'];
 
 $itemsQuery = "SELECT ri.product_id, ri.gallon_type, ri.gallon_size, ri.quantity, ri.unit_price, ri.subtotal, ri.gallon_owner, ri.processed_quantity, i.item_name
@@ -209,9 +188,7 @@ foreach ($stationGallons as $item) {
     $processed = $item['processed_quantity'] ?? 0;
     if ($processed < $item['quantity']) { $allGallonsProcessed = false; break; }
 }
-$subtotal = array_sum(array_column($orderItems, 'subtotal'));
-$taxRate = 0.00; $taxAmount = $subtotal * $taxRate; $deliveryFee = 0.00; $totalCost = $subtotal + $taxAmount + $deliveryFee;
-function formatCurrency($amount) { return '₱' . number_format($amount, 2); }
+$subtotal = array_sum(array_column($orderItems, 'subtotal'));function formatCurrency($amount) { return '₱' . number_format($amount, 2); }
 
 $ridersQuery = "SELECT user_id, name, phone_number FROM users WHERE role = 'rider' AND status = 'active' ORDER BY name ASC";
 $ridersStmt = $db->prepare($ridersQuery);
@@ -353,8 +330,6 @@ function generateTransactionQR(orderNumber){
                                 </div>
                                 <div class="mt-4 text-sm space-y-2 pt-4 border-t">
                                     <div class="flex justify-between"><span class="text-gray-500">Subtotal</span><span><?= formatCurrency($subtotal) ?></span></div>
-                                    <div class="flex justify-between"><span class="text-gray-500">Tax (<?= $taxRate * 100 ?>%)</span><span><?= formatCurrency($taxAmount) ?></span></div>
-                                    <div class="flex justify-between"><span class="text-gray-500">Delivery Fee</span><span><?= formatCurrency($deliveryFee) ?></span></div>
                                     <div class="flex justify-between pt-3 text-lg font-semibold border-t"><span>Total Cost</span><span class="text-blue-600"><?= formatCurrency($order['total_amount']) ?></span></div>
                                 </div>
                             </div>
@@ -365,8 +340,7 @@ function generateTransactionQR(orderNumber){
                                 <div class="space-y-3">
                                     <div><div class="text-xs text-gray-500 mb-1">Customer Name</div><div class="font-semibold text-gray-800"><?= htmlspecialchars($order['customer_name']) ?></div></div>
                                     <div><div class="text-xs text-gray-500 mb-1">Contact Number</div><div class="font-medium text-gray-700"><?= htmlspecialchars($order['customer_phone']) ?></div></div>
-                                    <div><div class="text-xs text-gray-500 mb-1">Delivery Address</div><div class="text-sm text-gray-700" id="deliveryAddressText"><?= htmlspecialchars($deliveryAddress) ?></div></div>
-                                    <div><div class="text-xs text-gray-500 mb-1">Sign-up Address</div><div class="text-sm text-gray-700"><?= htmlspecialchars($signupAddress) ?></div></div>
+                                    <div><div class="text-xs text-gray-500 mb-1">Delivery Address</div><div class="text-sm text-gray-700" id="deliveryAddressText"><?= htmlspecialchars($signupAddress) ?></div></div>                                    <div><div class="text-xs text-gray-500 mb-1">Sign-up Address</div><div class="text-sm text-gray-700"><?= htmlspecialchars($signupAddress) ?></div></div>
                                 </div>
                             </div>
                             <div class="bg-white border rounded-xl shadow-sm p-5">
@@ -526,22 +500,9 @@ function generateTransactionQR(orderNumber){
 
             // 1) STORE - always visible
             L.marker([STATION.lat, STATION.lng], { icon: stationIcon }).addTo(map).bindPopup(`<div style="text-align:center;min-width:150px;"><strong style="color:#2563eb;font-size:14px;">🏢 RCH Water Station</strong><br><small style="color:#6b7280;"><?= htmlspecialchars($STATION_ADDRESS) ?></small></div>`);
-            // 2) CUSTOMER - draggable so admin can fix exact house
-            const customerMarker = L.marker([STATION.lat, STATION.lng], { icon: customerIcon, draggable: true }).addTo(map).bindPopup(`<div style="text-align:center;min-width:180px;"><strong style="color:#16a34a;font-size:14px;">📍 Customer Location</strong><br><small style="color:#6b7280;"><?= htmlspecialchars($deliveryAddress) ?></small><br><small style="color:#2563eb;">Drag this pin to the exact house to fix it</small></div>`);
+            // 2) CUSTOMER - pin set by the customer in their profile (read-only for admin)
+            const customerMarker = L.marker([STATION.lat, STATION.lng], { icon: customerIcon, draggable: false }).addTo(map).bindPopup(`<div style="text-align:center;min-width:180px;"><strong style="color:#16a34a;font-size:14px;">📍 Customer Location</strong><br><small style="color:#6b7280;"><?= htmlspecialchars($deliveryAddress) ?></small></div>`);
             customerMarker.setOpacity(0);
-
-            customerMarker.on('dragend', async () => {
-                const p = customerMarker.getLatLng();
-                const ok = await Swal.fire({ title: 'Save this as correct house location?', text: p.lat.toFixed(6) + ', ' + p.lng.toFixed(6), icon: 'question', showCancelButton: true, confirmButtonText: 'Yes, Save', confirmButtonColor: '#2563eb' });
-                if (!ok.isConfirmed) { if (customerPos) customerMarker.setLatLng([customerPos.lat, customerPos.lng]); else customerMarker.setOpacity(0); return; }
-                try {
-                    const fd = new FormData(); fd.append('action', 'save_customer_pin'); fd.append('order_number', orderNumber); fd.append('latitude', p.lat); fd.append('longitude', p.lng);
-                    const res = await fetch('order_details.php', { method: 'POST', body: fd });
-                    const d = await res.json();
-                    if (d.success) { customerPos = { lat: p.lat, lng: p.lng }; customerResolved = true; customerMarker.setOpacity(1); lastRouteTo = null; Swal.fire({ icon: 'success', title: 'Saved!', text: 'Next orders for this customer will use this exact pin.', confirmButtonColor: '#3b82f6' }); if (hasRider && riderPos) drawRoute(routeOrigin(), customerPos); }
-                    else Swal.fire({ icon: 'error', title: 'Error', text: d.message || 'Failed to save pin' });
-                } catch (e) { Swal.fire({ icon: 'error', title: 'Error', text: 'Real error: ' + e.message }); }
-            });
 
             function samePoint(a, b) { if (!a || !b) return false; return Math.abs(a.lat - b.lat) < 0.0001 && Math.abs(a.lng - b.lng) < 0.0001; }
             function distanceKm(a, b) {

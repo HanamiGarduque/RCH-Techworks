@@ -8,7 +8,7 @@
 
 <?php
 session_start();
-require_once 'Database/db_connection.php';
+require_once __DIR__ . '/env.php';
 
 $database = new Database();
 $db = $database->getConnect(); // PDO connection
@@ -105,7 +105,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     ];
 
     // Send OTP using iProg SMS API
-    $api_token = "SMS API Key"; // Replace with your actual sms API token
+    $api_token = env('IPROG_SMS_API_TOKEN'); 
 
     $data = [
         'api_token'    => $api_token,

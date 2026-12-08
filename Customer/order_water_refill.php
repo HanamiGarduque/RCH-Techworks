@@ -6,6 +6,26 @@ require_once '../Database/db_connection.php';
 
 $database = new Database();
 $db = $database->getConnect();
+
+// order_water_refill.php - TOP
+$refill = [];
+$stmt = $db->prepare("
+    SELECT item_id, item_name, price FROM inventory 
+    WHERE item_name IN ('Refill (18.9L RG)', 'Refill (20L SG)', 'Refill (10L SG)')
+");
+$stmt->execute();
+while ($r = $stmt->fetch(PDO::FETCH_ASSOC)) {
+    $refill[$r['item_name']] = $r;
+}
+
+$roundPrice  = $refill['Refill (18.9L RG)']['price'] ?? 50;
+$slim20Price = $refill['Refill (20L SG)']['price'] ?? 50;
+$slim10Price = $refill['Refill (10L SG)']['price'] ?? 25;
+
+$roundId  = $refill['Refill (18.9L RG)']['item_id'] ?? 0;
+$slim20Id = $refill['Refill (20L SG)']['item_id'] ?? 0;
+$slim10Id = $refill['Refill (10L SG)']['item_id'] ?? 0;
+
 $user_id = $_SESSION['id'] ?? null;
 ?>
 <!DOCTYPE html>
@@ -125,29 +145,30 @@ $user_id = $_SESSION['id'] ?? null;
                         <p class="font-medium mt-2">Slim Gallon</p>
                     </div>
 
-                    <div id="roundCard" data-price="30" data-product-id="1" class="border-2 border-gray-300 p-4 rounded-xl cursor-pointer text-center hover:bg-blue-500 hover:text-white transition">
-                        <img src="img/18.9L_round_gallon.jpg" class="mx-auto w-40" />
+                    <div id="roundCard" data-price="<?= $roundPrice ?>" data-product-id="<?= $roundId ?>"
+                        class="border-2 border-gray-300 p-4 rounded-xl cursor-pointer text-center hover:bg-blue-500 hover:text-white transition">
+                            <img src="img/18.9L_round_gallon.jpg" class="mx-auto w-40" />
                         <p class="font-medium mt-2">Round Gallon</p>
                     </div>
                 </div>
 
                 <div id="set2" class="grid grid-cols-2 gap-6 hidden">
-                    <div id="sizeCard1" data-size="large" data-price="30" data-product-id="2"
+                    <div id="sizeCard1" data-size="large" data-price="<?= $slim20Price ?>" data-product-id="<?= $slim20Id ?>" 
                         class="size-card border-2 border-gray-300 p-6 rounded-xl cursor-pointer text-center transition hover:bg-blue-600 hover:text-white">
                         <div class="p-6 bg-white rounded-md">
                             <img src="img/20L_box_type_gallon.jpg" class="mx-auto w-36" />
                         </div>
                         <p class="font-medium mt-4">Slim Gallon - 20L</p>
-                        <p class="font-large mt-4">₱30.00</p>
+                        <p class="font-large mt-4">₱<?= number_format($slim20Price, 2) ?></p>
                     </div>
 
-                    <div id="sizeCard2" data-size="small" data-price="20" data-product-id="11"
+                    <div id="sizeCard2" data-size="small" data-price="<?= $slim10Price ?>" data-product-id="<?= $slim10Id ?>" 
                         class="size-card border-2 border-gray-300 p-6 rounded-xl cursor-pointer text-center transition hover:bg-blue-600 hover:text-white">
                         <div class="p-6 bg-white rounded-md">
                             <img src="img/10L_box_type_gallon.jpg" class="mx-auto w-36" />
                         </div>
                         <p class="font-medium mt-4">Slim Gallon - 10L</p>
-                        <p class="font-large mt-4">₱20.00</p>
+                        <p class="font-large mt-4">₱<?= number_format($slim10Price, 2) ?></p>
                     </div>
                 </div>
 
@@ -160,7 +181,7 @@ $user_id = $_SESSION['id'] ?? null;
 
                     <div class="text-center mt-6">
                         <div class="text-gray-500">Subtotal</div>
-                        <div id="subtotalDisplay" class="text-3xl font-bold text-blue-600 mt-2">₱30.00</div>
+                        <div id="subtotalDisplay" class="text-3xl font-bold text-blue-600 mt-2">₱0.00</div>
                     </div>
                 </div>
 
@@ -887,7 +908,7 @@ $user_id = $_SESSION['id'] ?? null;
 
         round.addEventListener('click', () => {
             state.chosenType = 'round';
-            state.productId = 1;
+            state.productId = parseInt(round.dataset.productId);
 
             round.classList.add('border-blue-500', 'border-4');
             slim.classList.remove('border-blue-500', 'border-4');
@@ -898,7 +919,7 @@ $user_id = $_SESSION['id'] ?? null;
             const roundLabel = round.querySelector('p');
             if (roundLabel) roundLabel.textContent = 'Round Gallon - 18.9L';
 
-            if (!round.dataset.price) round.dataset.price = '30';
+            if (!round.dataset.price) round.dataset.price = '<?= $roundPrice ?>';
             state.chosenSize = '18.9L';
             state.chosenPrice = parseFloat(round.dataset.price) || 0;
 
@@ -927,11 +948,11 @@ $user_id = $_SESSION['id'] ?? null;
             if (size === 'large') {
                 size1.classList.add('border-blue-500', 'border-4', 'bg-blue-500', 'text-white');
                 state.chosenPrice = parseFloat(size1.dataset.price) || 0;
-                state.productId = 2;
+                state.productId = parseInt(size1.dataset.productId); // <-- PUT HERE
             } else if (size === 'small') {
                 size2.classList.add('border-blue-500', 'border-4', 'bg-blue-500', 'text-white');
                 state.chosenPrice = parseFloat(size2.dataset.price) || 0;
-                state.productId = 11;
+                state.productId = parseInt(size2.dataset.productId); // <-- PUT HERE
             } else {
                 state.chosenPrice = 0;
                 state.productId = null;
