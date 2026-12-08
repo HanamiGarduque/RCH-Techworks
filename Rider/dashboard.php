@@ -25,6 +25,7 @@
      <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
      <style>
          body {
@@ -328,6 +329,66 @@
          const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
              'July', 'August', 'September', 'October', 'November', 'December'
          ];
+                  // ===== FIX ONLY: real status badge + Accept/Decline for Active =====
+                  const ORDER_STATUS_BADGE = {
+             assigned: { text: 'Waiting for Acceptance', cls: 'bg-amber-100 text-amber-700' },
+             pickup_in_progress: { text: 'For Pickup', cls: 'bg-red-100 text-red-700' },
+             pickup_delayed: { text: 'Pickup Delayed', cls: 'bg-orange-100 text-orange-700' },
+             picked_up: { text: 'Picked Up', cls: 'bg-purple-100 text-purple-700' },
+             on_delivery: { text: 'On the Way', cls: 'bg-green-100 text-green-700' },
+             delivery_delayed: { text: 'Delivery Delayed', cls: 'bg-orange-100 text-orange-700' },
+             delivered: { text: 'Delivered', cls: 'bg-green-100 text-green-700' },
+             processed: { text: 'Processed', cls: 'bg-gray-100 text-gray-600' }
+             
+         };
+         function statusBadgeHTML(status) { const b = ORDER_STATUS_BADGE[status] || { text: status || 'Unknown', cls: 'bg-gray-100 text-gray-600' }; return `<span class="text-xs ${b.cls} px-2.5 py-1 rounded-full font-semibold">${b.text}</span>`; }
+         function respondFromDashboard(order_number, action) {
+             if (action === 'decline') {
+                 Swal.fire({
+                     title: 'Decline this order?',
+                     text: 'This will be recorded in your performance and Admin will reassign it.',
+                     icon: 'warning',
+                     input: 'textarea',
+                     inputPlaceholder: 'Reason for declining... (optional)',
+                     showCancelButton: true,
+                     confirmButtonText: 'Yes, Decline',
+                     cancelButtonText: 'Cancel',
+                     confirmButtonColor: '#dc2626',
+                     cancelButtonColor: '#6b7280'
+                 }).then((r) => {
+                     if (!r.isConfirmed) return;
+                     const fd = new FormData();
+                     fd.append('order_number', order_number);
+                     fd.append('action', 'decline');
+                     fd.append('reason', (r.value || '').trim() || 'Declined assignment');
+                     fetch('respond_assignment.php', { method: 'POST', body: fd }).then(res => res.json()).then(d => {
+                         if (d.success) { fetchDeliveries(); Swal.fire({ icon: 'success', title: 'Declined', text: d.message || 'Order declined. Admin will reassign it.', confirmButtonColor: '#2563eb' }); }
+                         else Swal.fire({ icon: 'error', title: 'Error', text: d.error || 'Failed', confirmButtonColor: '#dc2626' });
+                     });
+                 });
+                 return;
+             }
+             Swal.fire({
+                 title: 'Accept this order?',
+                 text: 'It will move to Pending > For Pickup.',
+                 icon: 'question',
+                 showCancelButton: true,
+                 confirmButtonText: 'Yes, Accept',
+                 cancelButtonText: 'Cancel',
+                 confirmButtonColor: '#16a34a',
+                 cancelButtonColor: '#6b7280'
+             }).then((ok) => {
+                 if (!ok.isConfirmed) return;
+                 const fd = new FormData();
+                 fd.append('order_number', order_number);
+                 fd.append('action', 'accept');
+                 fd.append('reason', '');
+                 fetch('respond_assignment.php', { method: 'POST', body: fd }).then(res => res.json()).then(d => {
+                     if (d.success) { fetchDeliveries(); Swal.fire({ icon: 'success', title: 'Accepted!', text: d.message || 'Order accepted.', confirmButtonColor: '#2563eb' }); }
+                     else Swal.fire({ icon: 'error', title: 'Error', text: d.error || 'Failed', confirmButtonColor: '#dc2626' });
+                 });
+             });
+         }
 
          // Initialize periods based on current time
          function initializePeriods() {
@@ -554,7 +615,7 @@
                     </div>
                 </div>
 
-                        <button onclick="window.location.href='order_details.php?order_number=${order.order_number}'"
+             <button onclick="window.location.href='order_details.php?order_number=${order.order_number}'"
                     class="w-full py-2.5 text-sm font-semibold rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition">
                     Start Delivery
                 </button>
@@ -612,7 +673,8 @@
 
                <button onclick="window.location.href='order_details.php?order_number=${order.order_number}'"
                     class="w-full py-2.5 text-sm font-semibold rounded-lg bg-blue-500 text-white hover:bg-blue-600 transition">
-                    Start D
+                    Start Delivery
+                    </button>
             </div>
         `;
              });
@@ -980,9 +1042,7 @@
                                 <h4 class="font-bold text-gray-900 text-base">${order.user.name}</h4>
                                 <p class="text-xs text-gray-500 mt-0.5">Order #${order.order_number}</p>
                             </div>
-                            <span class="text-xs bg-green-100 text-green-700 px-2.5 py-1 rounded-full font-semibold flex items-center">
-                                <i class="bi bi-truck mr-1"></i> On the Way
-                            </span>
+                              ${statusBadgeHTML(order.status || order.order_status)}
                         </div>
 
                         <div class="space-y-2 mb-3">
@@ -996,6 +1056,7 @@
                             </div>
                         </div>
 
+                       ${(order.status || order.order_status) === 'assigned' ? `<div class="flex gap-2 mb-2"><button onclick="respondFromDashboard('${order.order_number}','accept')" class="flex-1 py-2.5 text-sm font-semibold rounded-lg bg-green-600 text-white hover:bg-green-700 transition">Accept</button><button onclick="respondFromDashboard('${order.order_number}','decline')" class="flex-1 py-2.5 text-sm font-semibold rounded-lg bg-red-500 text-white hover:bg-red-600 transition">Decline</button></div>` : ''}
                         <button onclick="window.location.href='order_details.php?order_number=${order.order_number}'"
                             class="w-full py-2.5 text-sm font-semibold rounded-lg bg-blue-100 text-blue-700 hover:bg-blue-200 transition">
                             View Details

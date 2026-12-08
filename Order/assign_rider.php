@@ -122,7 +122,7 @@ try {
 
         // 2. Notify Rider (In-App): An Order has been assigned
         $titleRider = "New Delivery Assignment";
-        $messageRider = "You have been assigned Order #$orderNumber for delivery.";
+        $messageRider = "You have been assigned Order #$orderNumber. Please Accept or Decline it in your dashboard.";
         $linkRider = "/Rider/order_details.php?order_number=$orderNumber";
         ob_start();
         $riderNotif = createNotification($db, $riderId, $titleRider, $messageRider, $linkRider);

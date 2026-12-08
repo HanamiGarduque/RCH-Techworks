@@ -49,7 +49,7 @@ $rider_name = $_SESSION['name'] ?? 'Rider';
 <body class="bg-white min-h-screen flex justify-center items-center relative">
 
     <!-- Fixed-width container wrapper -->
-    <div class="bg-white w-[340px] h-[680px] mx-auto relative rounded-3xl overflow-hidden border shadow-lg flex flex-col">
+    <div class="bg-white w-[375px] h-[750px] mx-auto relative rounded-3xl overflow-hidden border shadow-lg flex flex-col">
 
         <!-- Header -->
         <div class="bg-gradient-to-br from-blue-400 to-blue-600 text-white sticky top-0 z-50 w-full px-4 py-3">
@@ -214,6 +214,14 @@ $rider_name = $_SESSION['name'] ?? 'Rider';
                     </div>
                     <p class="text-2xl font-bold" id="total-pending">0</p>
                     <p class="text-xs font-medium opacity-90">Waiting</p>
+                </div>
+                <div class="stat-card bg-gradient-to-br from-red-400 to-red-600 rounded-2xl p-4 text-white shadow-md" style="animation-delay: 0.35s">
+                    <div class="flex items-center justify-between mb-2">
+                        <i class="bi bi-x-circle text-2xl"></i>
+                        <span class="text-xs bg-white bg-opacity-20 px-2 py-1 rounded-full">Declined</span>
+                    </div>
+                    <p class="text-2xl font-bold" id="total-declined">0</p>
+                    <p class="text-xs font-medium opacity-90">Declined</p>
                 </div>
                 <div class="stat-card bg-gradient-to-br from-purple-400 to-purple-600 rounded-2xl p-4 text-white shadow-md" style="animation-delay: 0.4s">
                     <div class="flex items-center justify-between mb-2">
@@ -441,6 +449,7 @@ $rider_name = $_SESSION['name'] ?? 'Rider';
                         document.getElementById('total-completed').textContent = data.completed;
                         document.getElementById('total-active').textContent = data.active;
                         document.getElementById('total-pending').textContent = data.pending;
+                        document.getElementById('total-declined').textContent = data.declined ?? 0;
                         document.getElementById('rating-score').textContent = data.rating;
                         const completionRate = data.completion_rate;
                         document.getElementById('completion-rate').textContent = completionRate + '%';
@@ -450,7 +459,7 @@ $rider_name = $_SESSION['name'] ?? 'Rider';
                         setTimeout(() => { circle.style.strokeDashoffset = offset; }, 100);
                         if (data.weekly && data.weekly.length === 7) {
                             const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-                            days.forEach((day, index) => { setTimeout(() => { document.getElementById(`bar-${day}`).style.height = data.weekly[index] + '%'; }, 100 + (index * 50)); });
+                            days.forEach((day, index) => { setTimeout(() => { const el = document.getElementById(`bar-${day}`); el.style.height = data.weekly[index] + '%'; el.title = (data.weekly_counts ? data.weekly_counts[index] : 0) + ' delivered'; }, 100 + (index * 50)); });
                         }
                         if (data.achievements && data.achievements.length > 0) {
                             const container = document.getElementById('achievements-container');
@@ -471,6 +480,7 @@ $rider_name = $_SESSION['name'] ?? 'Rider';
                     document.getElementById('total-completed').textContent = '0';
                     document.getElementById('total-active').textContent = '0';
                     document.getElementById('total-pending').textContent = '0';
+                    document.getElementById('total-declined').textContent = '0';
                     document.getElementById('rating-score').textContent = '0.0';
                 });
         }
@@ -480,7 +490,8 @@ $rider_name = $_SESSION['name'] ?? 'Rider';
             .then((result) => { if (result.isConfirmed) { window.location.href = '../logout.php'; } });
         }
 
-        document.addEventListener('DOMContentLoaded', () => { loadProfileData(); loadStatistics(); });
+        document.addEventListener('DOMContentLoaded', () => { loadProfileData(); loadStatistics(); setInterval(loadStatistics, 10000); });
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) loadStatistics(); });
     </script>
 
 </body>

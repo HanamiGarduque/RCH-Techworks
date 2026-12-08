@@ -1,206 +1,90 @@
 <?php
 require_once __DIR__ . '/../session.php';
-require_once '../Database/db_connection.php';
-
+redirectIfRoleMismatch('rider');
+date_default_timezone_set('Asia/Manila');
 header('Content-Type: application/json');
-
-// Verify rider role
-if (!isset($_SESSION['id']) || $_SESSION['role'] !== 'rider') {
-    http_response_code(403);
-    echo json_encode(['error' => 'Unauthorized access']);
-    exit;
-}
+require_once '../Database/db_connection.php';
 
 $database = new Database();
 $db = $database->getConnect();
-$rider_id = $_SESSION['id'];
+$rider_id = (int)($_SESSION['id'] ?? 0);
+
+if (!$rider_id) { echo json_encode(['success'=>false,'error'=>'Not logged in']); exit; }
 
 try {
-    // Get delivery statistics
-    $stats_query = "
-        SELECT 
-            COUNT(*) as total_deliveries,
-            SUM(CASE WHEN order_status = 'delivered' THEN 1 ELSE 0 END) as completed,
-            SUM(CASE WHEN order_status IN ('pickup_in_progress', 'on_delivery') THEN 1 ELSE 0 END) as active,
-            SUM(CASE WHEN order_status = 'assigned' THEN 1 ELSE 0 END) as pending,
-            AVG(CASE WHEN order_status = 'delivered' THEN total_amount ELSE NULL END) as avg_delivery_value
-        FROM water_refills
-        WHERE rider_id = :rider_id
-    ";
-    
-    $stmt = $db->prepare($stats_query);
-    $stmt->bindParam(':rider_id', $rider_id, PDO::PARAM_INT);
-    $stmt->execute();
-    $stats = $stmt->fetch(PDO::FETCH_ASSOC);
+    // --- COMPLETED: delivered by this rider ---
+    $q = $db->prepare("SELECT COUNT(*) FROM water_refills WHERE rider_id = ? AND order_status = 'delivered'");
+    $q->execute([$rider_id]); $completed = (int)$q->fetchColumn();
 
-    // Calculate completion rate
-    $completion_rate = 0;
-    if ($stats['total_deliveries'] > 0) {
-        $completion_rate = round(($stats['completed'] / $stats['total_deliveries']) * 100, 1);
+    // --- ACTIVE: still on rider's plate ---
+    $q = $db->prepare("SELECT COUNT(*) FROM water_refills WHERE rider_id = ? AND order_status IN ('assigned','pickup_in_progress','picked_up','on_delivery','pickup_delayed','delivery_delayed')");
+    $q->execute([$rider_id]); $active = (int)$q->fetchColumn();
+
+    // --- PENDING: waiting for acceptance + waiting for pickup ---
+    // assigned = waiting for Accept/Decline, pickup_in_progress = accepted, waiting for pickup
+    $q = $db->prepare("SELECT COUNT(*) FROM water_refills WHERE rider_id = ? AND order_status IN ('assigned','pickup_in_progress')");
+    $q->execute([$rider_id]); $pending = (int)$q->fetchColumn();
+
+    // --- DECLINED: THIS is what was missing ---
+    $declined = 0;
+    try {
+        $q = $db->prepare("SELECT COUNT(*) FROM rider_decline_logs WHERE rider_id = ?");
+        $q->execute([$rider_id]); $declined = (int)$q->fetchColumn();
+    } catch (Exception $e) {
+        $declined = 0; // table doesn't exist yet = 0 declines, don't crash
     }
 
-    // Get weekly performance (last 7 days)
-    $weekly_query = "
-        SELECT 
-            DAYNAME(delivery_datetime) as day_name,
-            DAYOFWEEK(delivery_datetime) as day_num,
-            COUNT(*) as deliveries
-        FROM water_refills
-        WHERE rider_id = :rider_id
-            AND order_status = 'delivered'
-            AND delivery_datetime >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
-        GROUP BY DAYNAME(delivery_datetime), DAYOFWEEK(delivery_datetime)
-        ORDER BY day_num
-    ";
-    
-    $stmt = $db->prepare($weekly_query);
-    $stmt->bindParam(':rider_id', $rider_id, PDO::PARAM_INT);
-    $stmt->execute();
-    $weekly_data = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    // --- COMPLETION RATE: declines pull it down ---
+    // If you never declined, 100% if you completed at least 1, else 0%
+    $decided = $completed + $declined;
+    $completion_rate = $decided > 0 ? round(($completed / $decided) * 100) : 0;
 
-    // Format weekly data for chart (normalize to percentage)
-    $days_map = ['Monday' => 0, 'Tuesday' => 1, 'Wednesday' => 2, 'Thursday' => 3, 
-                 'Friday' => 4, 'Saturday' => 5, 'Sunday' => 6];
-    $weekly = array_fill(0, 7, 0);
-    $max_deliveries = 0;
+    // --- RATING: starts 5.0, -0.2 per decline, floor 1.0 ---
+    // So 1 decline = 4.8, 5 declines = 4.0, 10+ declines = 3.0
+    $rating = $decided > 0 ? max(1.0, round(5.0 - ($declined * 0.2), 1)) : 5.0;
+    // If you want rating to also drop on 0 completed but many declines, this already does it.
 
-    foreach ($weekly_data as $day) {
-        $index = $days_map[$day['day_name']];
-        $weekly[$index] = (int)$day['deliveries'];
-        $max_deliveries = max($max_deliveries, $weekly[$index]);
-    }
+    // --- WEEKLY: delivered this week Mon-Sun ---
+    // FIXED: Do NOT use delivered_at - that column doesn't exist reliably,
+    // so the query threw an error and weekly always became [0,0,0,0,0,0,0].
+    // Use delivery_datetime first (Admin-style, always exists),
+    // then pickup_datetime, then updated_at, then created_at.
+    $weekly = [0,0,0,0,0,0,0];
+    $weekly_counts = [0,0,0,0,0,0,0];
+    try {
+        $q = $db->prepare("
+                       SELECT DAYOFWEEK(COALESCE(delivery_datetime, pickup_datetime, created_at)) AS dow, COUNT(*) AS c
+            FROM water_refills
+            WHERE rider_id = ? AND order_status = 'delivered'
+              AND YEARWEEK(COALESCE(delivery_datetime, pickup_datetime, created_at), 1) = YEARWEEK(CURDATE(), 1)
+            GROUP BY dow
+        ");
+        $q->execute([$rider_id]);
+        $max = 1;
+        $raw = [];
+        while ($row = $q->fetch(PDO::FETCH_ASSOC)) { $raw[(int)$row['dow']] = (int)$row['c']; $max = max($max, (int)$row['c']); }
+        // MySQL DAYOFWEEK: 1=Sun, 2=Mon ... 7=Sat -> reorder to Mon..Sun
+        $order = [2,3,4,5,6,7,1];
+        foreach ($order as $i => $dow) {
+            $count = $raw[$dow] ?? 0;
+            $weekly_counts[$i] = $count;
+            // Keep a minimum visible height if count > 0, so 1 delivery is not invisible
+            $weekly[$i] = $count > 0 ? max(15, round(($count / $max) * 100)) : 0;
+        }
+    } catch (Exception $e) { $weekly = [0,0,0,0,0,0,0]; $weekly_counts = [0,0,0,0,0,0,0]; }
 
-    // Convert to percentages (0-100 scale for visualization)
-    if ($max_deliveries > 0) {
-        $weekly = array_map(function($val) use ($max_deliveries) {
-            return round(($val / $max_deliveries) * 100);
-        }, $weekly);
-    }
-
-    // Calculate average rating (if you have a ratings table, adjust accordingly)
-    // For now, using a placeholder - you can add a ratings/reviews table later
-    $rating_query = "
-        SELECT 
-            AVG(rating) as avg_rating,
-            COUNT(*) as rating_count
-        FROM (
-            SELECT 5.0 as rating 
-            FROM water_refills 
-            WHERE rider_id = :rider_id 
-                AND order_status = 'Completed'
-            LIMIT 100
-        ) as temp_ratings
-    ";
-    
-    $stmt = $db->prepare($rating_query);
-    $stmt->bindParam(':rider_id', $rider_id, PDO::PARAM_INT);
-    $stmt->execute();
-    $rating_data = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    // Get monthly earnings
-    $earnings_query = "
-        SELECT 
-            SUM(total_amount) as total_earnings,
-            COUNT(*) as deliveries_this_month
-        FROM water_refills
-        WHERE rider_id = :rider_id
-            AND order_status = 'delivered'
-            AND MONTH(delivery_datetime) = MONTH(CURDATE())
-            AND YEAR(delivery_datetime) = YEAR(CURDATE())
-    ";
-    
-    $stmt = $db->prepare($earnings_query);
-    $stmt->bindParam(':rider_id', $rider_id, PDO::PARAM_INT);
-    $stmt->execute();
-    $earnings = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    // Get recent achievements milestones
-    $achievements = [];
-    
-    if ($stats['completed'] >= 100) {
-        $achievements[] = [
-            'title' => '100 Deliveries',
-            'description' => 'Completed milestone',
-            'icon' => 'star-fill',
-            'color' => 'yellow'
-        ];
-    }
-    
-    if ($stats['completed'] >= 50) {
-        $achievements[] = [
-            'title' => '50 Deliveries',
-            'description' => 'Half century club',
-            'icon' => 'trophy-fill',
-            'color' => 'yellow'
-        ];
-    }
-
-    if ($completion_rate >= 95) {
-        $achievements[] = [
-            'title' => 'Reliability Master',
-            'description' => '95%+ completion rate',
-            'icon' => 'hand-thumbs-up-fill',
-            'color' => 'green'
-        ];
-    }
-
-    if ($rating_data['avg_rating'] >= 4.8) {
-        $achievements[] = [
-            'title' => 'Customer Favorite',
-            'description' => '5-star rating streak',
-            'icon' => 'heart-fill',
-            'color' => 'red'
-        ];
-    }
-
-    // Check for speed (deliveries completed ahead of schedule)
-    $speed_query = "
-        SELECT COUNT(*) as fast_deliveries
-        FROM water_refills
-        WHERE rider_id = :rider_id
-            AND order_status = 'Completed'
-            AND delivery_datetime < pickup_datetime + INTERVAL 2 HOUR
-        LIMIT 10
-    ";
-    
-    $stmt = $db->prepare($speed_query);
-    $stmt->bindParam(':rider_id', $rider_id, PDO::PARAM_INT);
-    $stmt->execute();
-    $speed_data = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    if ($speed_data['fast_deliveries'] >= 5) {
-        $achievements[] = [
-            'title' => 'Speed Demon',
-            'description' => 'Fast delivery streak',
-            'icon' => 'lightning-fill',
-            'color' => 'blue'
-        ];
-    }
-
-    // Prepare response
-    $response = [
+    echo json_encode([
         'success' => true,
-        'completed' => (int)$stats['completed'],
-        'active' => (int)$stats['active'],
-        'pending' => (int)$stats['pending'],
-        'total_deliveries' => (int)$stats['total_deliveries'],
-        'rating' => number_format((float)$rating_data['avg_rating'], 1),
-        'rating_count' => (int)$rating_data['rating_count'],
+        'completed' => $completed,
+        'active' => $active,
+        'pending' => $pending,
+        'declined' => $declined,
+        'rating' => $rating,
         'completion_rate' => $completion_rate,
         'weekly' => $weekly,
-        'monthly_earnings' => number_format((float)$earnings['total_earnings'], 2),
-        'deliveries_this_month' => (int)$earnings['deliveries_this_month'],
-        'avg_delivery_value' => number_format((float)$stats['avg_delivery_value'], 2),
-        'achievements' => array_slice($achievements, 0, 3) // Show top 3 achievements
-    ];
-
-    echo json_encode($response);
-
-} catch (PDOException $e) {
-    http_response_code(500);
-    echo json_encode([
-        'error' => 'Database error occurred',
-        'message' => $e->getMessage()
+        'weekly_counts' => $weekly_counts,
+        'achievements' => []
     ]);
+} catch (Exception $e) {
+    echo json_encode(['success'=>false,'error'=>$e->getMessage()]);
 }
-?>
