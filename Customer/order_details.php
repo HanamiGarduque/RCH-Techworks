@@ -136,38 +136,6 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['rider_location', 'cust
     exit;
 }
 
-if (isset($_POST['action']) && $_POST['action'] === 'cancel_order') {
-    header('Content-Type: application/json; charset=utf-8');
-    $order_number = isset($_POST['order_number']) ? $_POST['order_number'] : '';
-    $cancel_reason = isset($_POST['cancel_reason']) ? trim($_POST['cancel_reason']) : '';
-    try {
-        $conn->beginTransaction();
-        $stmt = $conn->prepare("SELECT wr.refill_id, wr.order_status, wr.rider_id, u.name as customer_name FROM water_refills wr INNER JOIN users u ON wr.user_id = u.user_id WHERE wr.order_number = :order_number AND wr.user_id = :user_id");
-        $stmt->execute([':order_number' => $order_number, ':user_id' => $_SESSION['id']]);
-        $order = $stmt->fetch(PDO::FETCH_ASSOC);
-        if (!$order) { $conn->rollBack(); echo json_encode(['success' => false, 'message' => 'Order not found']); exit; }
-        if (!in_array($order['order_status'], ['pending', 'assigned'])) { $conn->rollBack(); echo json_encode(['success' => false, 'message' => 'Order cannot be cancelled at this stage']); exit; }
-        $finalReason = $cancel_reason ?: 'Cancelled by customer';
-        $updateStmt = $conn->prepare("UPDATE water_refills SET order_status = 'cancelled', delay_reason = :cancel_reason, rider_id = NULL WHERE order_number = :order_number AND user_id = :user_id");
-        $updateStmt->execute([':cancel_reason' => $finalReason, ':order_number' => $order_number, ':user_id' => $_SESSION['id']]);
-        $conn->commit();
-        require_once __DIR__ . '/../Notification/send_notification.php';
-        require_once __DIR__ . '/../Notification/email.php';
-        $adminStmt = $conn->prepare("SELECT user_id FROM users WHERE role = 'admin'");
-        $adminStmt->execute();
-        $admins = $adminStmt->fetchAll(PDO::FETCH_ASSOC);
-        foreach ($admins as $admin) { createNotification($conn, $admin['user_id'], 'Order Cancelled', "Order #$order_number has been cancelled by customer {$order['customer_name']}. Reason: $finalReason", "Order/order_details.php?order_number=" . $order_number); }
-        createNotification($conn, $_SESSION['id'], 'Order Cancelled', "Your order #$order_number has been cancelled successfully.", "Customer/order_details.php?order_number=" . $order_number);
-        if ($order['rider_id']) { createNotification($conn, $order['rider_id'], 'Order Cancelled', "Order #$order_number has been cancelled by the customer.", "Rider/order_details.php?order_number=" . $order_number); }
-        notifyAdminOrderCancelled($order['refill_id'], $order_number, $order['customer_name'], $finalReason);
-        echo json_encode(['success' => true, 'message' => 'Order cancelled successfully', 'order_number' => $order_number]);
-    } catch (Exception $e) {
-        if ($conn->inTransaction()) { $conn->rollBack(); }
-        echo json_encode(['success' => false, 'message' => 'Error: ' . $e->getMessage()]);
-    }
-    exit;
-}
-
 $order_number = isset($_GET['order_number']) ? $_GET['order_number'] : '';
 if (!$order_number) { header("Location: my_orders.php"); exit; }
 
@@ -204,7 +172,7 @@ $total = $subtotal;
 function formatCurrency($amount) { return '₱' . number_format($amount, 2); }
 $statusColors = ['Pending' => 'text-yellow-600 bg-yellow-50','Assigned' => 'text-blue-600 bg-blue-50','Confirmed' => 'text-blue-600 bg-blue-50','On delivery' => 'text-purple-600 bg-purple-50','Delivered' => 'text-green-600 bg-green-50','Cancelled' => 'text-red-600 bg-red-50'];
 $statusColor = $statusColors[$orderStatus] ?? 'text-gray-600 bg-gray-50';
-$canCancel = in_array(strtolower($orderData['order_status']), ['pending', 'assigned']);
+$canCancel = strtolower($orderData['order_status']) === 'pending';
 $showMap = in_array(strtolower($orderData['order_status']), ['assigned','pickup_in_progress','picked_up','on_delivery']) && !empty($orderData['rider_id']);
 ?>
 <!DOCTYPE html>
@@ -346,36 +314,15 @@ $showMap = in_array(strtolower($orderData['order_status']), ['assigned','pickup_
     </div>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+    <script src="includes/cancel_order.js"></script>
+    
 <script>
     const orderNumber = "<?= htmlspecialchars($orderId) ?>";
-    document.addEventListener('DOMContentLoaded', function() {
+    document.addEventListener('DOMContentLoaded', function () {
         const cancelBtn = document.getElementById('cancelOrderBtn');
         if (cancelBtn) {
-            cancelBtn.addEventListener('click', async function() {
-                const result = await Swal.fire({
-                    title: 'Cancel Order?', text: 'Are you sure you want to cancel this order?', icon: 'warning',
-                    input: 'textarea', inputLabel: 'Reason for cancellation (optional)', inputPlaceholder: 'Please tell us why you want to cancel...',
-                    showCancelButton: true, confirmButtonColor: '#ef4444', cancelButtonColor: '#6b7280',
-                    confirmButtonText: 'Yes, cancel order', cancelButtonText: 'No, keep order', showLoaderOnConfirm: true,
-                    preConfirm: async (reason) => {
-                        try {
-                            const formData = new FormData();
-                            formData.append('action', 'cancel_order');
-                            formData.append('order_number', orderNumber);
-                            formData.append('cancel_reason', reason || '');
-                            const response = await fetch('order_details.php', { method: 'POST', body: formData });
-                            const data = await response.json();
-                            if (!data.success) throw new Error(data.message || 'Failed to cancel order');
-                            return data;
-                        } catch (error) { Swal.showValidationMessage(`Error: ${error.message}`); }
-                    },
-                    allowOutsideClick: () => !Swal.isLoading()
-                });
-                if (result.isConfirmed) {
-                    await Swal.fire({ title: 'Order Cancelled!', text: 'Your order has been cancelled successfully.', icon: 'success', confirmButtonColor: '#2563eb', confirmButtonText: 'OK' });
-                    window.location.href = 'my_orders.php';
-                }
-            });
+            cancelBtn.addEventListener('click', () =>
+                openCancelReasonModal(orderNumber, () => window.location.href = 'my_orders.php'));
         }
     });
 </script>

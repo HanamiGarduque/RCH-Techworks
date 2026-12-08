@@ -326,9 +326,11 @@
 
                                             <div class="flex justify-end gap-2 mt-4">
                                                 <!-- FIX: class not id, + data-order-number so JS knows which order -->
-                                                <button type="button" class="btn-danger cancel-order-btn text-white px-5 py-2.5 rounded-lg text-sm font-medium" data-order-number="<?= htmlspecialchars($order['order_number']) ?>">
-                                                    <i class="fas fa-times mr-2"></i>Cancel
-                                                </button>
+                                                <?php if ($order['order_status'] === 'pending'): ?>
+                                                    <button type="button" class="btn-danger cancel-order-btn text-white px-5 py-2.5 rounded-lg text-sm font-medium" data-order-number="<?= htmlspecialchars($order['order_number']) ?>">
+                                                        <i class="fas fa-times mr-2"></i>Cancel
+                                                    </button>
+                                                <?php endif; ?>
 
                                                 <a href="../Customer/order_details.php?order_number=<?= urlencode($order['order_number']) ?>"
                                                     class="btn-primary text-white px-5 py-2.5 rounded-lg text-sm font-medium inline-flex items-center">
@@ -572,6 +574,8 @@
             </div>
         </div>
 
+        <script src="includes/cancel_order.js"></script>
+
         <script>
             // Tab switching
             document.addEventListener('DOMContentLoaded', () => {
@@ -594,68 +598,11 @@
                 document.querySelector('[data-tab="topay"]').click();
             });
 
-            // FIXED: Cancel - works for EVERY order card, not just the first one
-            // Uses class + delegation, correct URL, shows REAL error
-            document.addEventListener('click', function(e) {
+            document.addEventListener('click', function (e) {
                 const btn = e.target.closest('.cancel-order-btn');
                 if (!btn) return;
                 e.preventDefault();
-
-                const orderNumber = btn.dataset.orderNumber;
-                if (!orderNumber) {
-                    Swal.fire('Error!', 'Missing order number on button.', 'error');
-                    return;
-                }
-
-                Swal.fire({
-                    title: 'Cancel Order',
-                    html: `
-                        <p>Are you sure you want to cancel order #${orderNumber}?</p>
-                        <input type="text" id="cancelReason" class="swal2-input" placeholder="Enter cancellation reason">
-                    `,
-                    icon: 'warning',
-                    showCancelButton: true,
-                    confirmButtonColor: '#d33',
-                    cancelButtonColor: '#3085d6',
-                    confirmButtonText: 'Yes, cancel it!',
-                    cancelButtonText: 'No, keep it',
-                    preConfirm: () => {
-                        const reason = Swal.getPopup().querySelector('#cancelReason').value;
-                        if (!reason || reason.trim() === '') {
-                            Swal.showValidationMessage('Cancellation reason is required');
-                            return false;
-                        }
-                        return reason;
-                    }
-                }).then((result) => {
-                    if (result.isConfirmed) {
-                        const reason = result.value;
-
-                        // FIX: was 'Customer/cancel_order.php' (404). Now just 'cancel_order.php' because we are already in Customer/
-                        fetch('../Order/customer_cancel_order.php', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ order_number: orderNumber, reason: reason })
-                        })
-                        .then(async (response) => {
-                            const text = await response.text();
-                            console.log('Cancel raw:', text);
-                            try { return JSON.parse(text); }
-                            catch (err) { throw new Error('Server returned HTTP ' + response.status + ' - not JSON. Response: ' + text.substring(0, 300)); }
-                        })
-                        .then(data => {
-                            if (data.success) {
-                                Swal.fire('Cancelled!', data.message, 'success').then(() => { location.reload(); });
-                            } else {
-                                Swal.fire('Error!', data.message || 'Failed to cancel order.', 'error');
-                            }
-                        })
-                        .catch(error => {
-                            Swal.fire('Error!', 'Real error: ' + error.message, 'error');
-                            console.error('Error:', error);
-                        });
-                    }
-                });
+                openCancelReasonModal(btn.dataset.orderNumber, () => location.reload());
             });
         </script>
 

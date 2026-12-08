@@ -254,10 +254,6 @@ redirectIfRoleMismatch('admin'); // only admins can access
                             <span>Subtotal:</span>
                             <span id="subtotal" class="font-semibold">₱0.00</span>
                         </div>
-                        <div class="flex justify-between text-sm">
-                            <span>Tax (8%):</span>
-                            <span id="tax" class="font-semibold">₱0.00</span>
-                        </div>
                         <div class="flex justify-between text-lg font-bold pt-2 border-t">
                             <span>Total:</span>
                             <span id="total" class="text-blue-600">₱0.00</span>
@@ -524,11 +520,9 @@ function updateQuantityManual(itemId, value) {
 
         function updateTotals() {
             const subtotal = state.cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-            const tax = subtotal * 0.08;
-            const total = subtotal + tax;
+            const total = subtotal;
 
             document.getElementById('subtotal').textContent = `₱${subtotal.toFixed(2)}`;
-            document.getElementById('tax').textContent = `₱${tax.toFixed(2)}`;
             document.getElementById('total').textContent = `₱${total.toFixed(2)}`;
         }
 
@@ -558,8 +552,7 @@ function updateQuantityManual(itemId, value) {
             }
 
             const subtotal = state.cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-            const tax = subtotal * 0.08;
-            const total = subtotal + tax;
+            const total = subtotal;
 
             const result = await Swal.fire({
                 title: 'Process Payment',
@@ -616,8 +609,8 @@ function updateQuantityManual(itemId, value) {
                     quantity: item.quantity,
                     unit_price: item.price
                 })),
-                subtotal: total - (total * 0.08),
-                tax: total * 0.08,
+                subtotal: total,
+                tax: 0,
                 total_amount: total,
                 amount_paid: amountPaid,
                 change: change
@@ -644,8 +637,8 @@ function updateQuantityManual(itemId, value) {
                 }
 
                 if (result.success) {
-                    // Automatically save receipt
-                    await saveReceiptAutomatically(payload, result.order_id, change);
+                    updateStockOnScreen(payload.cart);
+                    await saveReceiptAutomatically(payload, result.order_id, change); // Automatically save receipt
                 } else {
                     throw new Error(result.message || 'Failed to process sale');
                 }
@@ -814,10 +807,6 @@ function updateQuantityManual(itemId, value) {
                         <td style="padding: 5px 0;">Subtotal:</td>
                         <td style="text-align: right; padding: 5px 0;">₱${data.subtotal.toFixed(2)}</td>
                     </tr>
-                    <tr>
-                        <td style="padding: 5px 0;">Tax (8%):</td>
-                        <td style="text-align: right; padding: 5px 0;">₱${data.tax.toFixed(2)}</td>
-                    </tr>
                     <tr style="border-top: 2px solid #333;">
                         <td style="padding: 12px 0 8px 0; font-size: 18px; font-weight: bold;">TOTAL:</td>
                         <td style="text-align: right; padding: 12px 0 8px 0; font-size: 18px; font-weight: bold; color: #1e40af;">₱${data.total_amount.toFixed(2)}</td>
@@ -870,7 +859,6 @@ function updateQuantityManual(itemId, value) {
             
             <p>================================</p>
             <p>Subtotal: ₱${data.subtotal.toFixed(2)}</p>
-            <p>Tax (8%): ₱${data.tax.toFixed(2)}</p>
             <p style="font-size: 14px; font-weight: bold;">TOTAL: ₱${data.total_amount.toFixed(2)}</p>
             <p>Cash: ₱${data.amount_paid.toFixed(2)}</p>
             <p>Change: ₱${data.change.toFixed(2)}</p>
@@ -928,6 +916,21 @@ function updateQuantityManual(itemId, value) {
                 clearInterval(inventoryUpdateInterval);
             }
         });
+
+        function updateStockOnScreen(cartItems) {
+            cartItems.forEach(ci => {
+                const card = document.getElementById('card-' + ci.product_id);
+                if (!card || card.dataset.category === 'services') return;
+
+                const newStock = Math.max(0, parseInt(card.dataset.stock) - ci.quantity);
+                card.dataset.stock = newStock;
+
+                const stockText = card.querySelector('.text-xs.text-gray-500');
+                if (stockText) stockText.textContent = `Stock: ${newStock}`;
+
+                if (newStock <= 0) card.classList.add('opacity-50', 'cursor-not-allowed');
+            });
+        }
 
         function escapeHtml(str) {
             return String(str || '')

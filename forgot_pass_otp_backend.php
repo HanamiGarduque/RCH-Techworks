@@ -7,6 +7,7 @@ ini_set('display_errors', 1);
 error_reporting(E_ALL);
 
 require_once __DIR__ . '/env.php';
+require_once __DIR__ . '/Database/db_connection.php';
 
 $database = new Database();
 $db = $database->getConnect();

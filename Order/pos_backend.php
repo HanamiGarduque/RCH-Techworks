@@ -68,38 +68,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ");
 
         foreach ($cart as $item) {
-            // Frontend now sends 'product_id', 'quantity', 'unit_price'
             $product_id = $item['product_id'] ?? null;
             $quantity   = $item['quantity'] ?? 0;
             $unit_price = $item['unit_price'] ?? 0;
-            
+
             if (!$product_id || !$quantity || !$unit_price) {
                 throw new Exception("Invalid cart item data");
             }
-            
+
             $item_subtotal = $quantity * $unit_price;
 
             $stmtItem->execute([
-                ':order_id' => $order_id,
+                ':order_id'   => $order_id,
                 ':product_id' => $product_id,
-                ':quantity' => $quantity,
+                ':quantity'   => $quantity,
                 ':unit_price' => $unit_price,
-                ':subtotal' => $item_subtotal
+                ':subtotal'   => $item_subtotal
             ]);
 
-            // Update inventory EXCEPT gallons
+            // Deduct stock for everything except services (refills)
             $updateInventory = $db->prepare("
-                UPDATE inventory 
-                SET total_quantity = total_quantity - :quantity
-                WHERE item_id = :item_id
-                AND item_name NOT IN ('18.9L Round Gallon', '20L Slim Gallon', '10L Slim Gallon', 'Refill (18.9L RG)', 'Refill (20L SG)', 'Refill (10L SG)')
-                
+                UPDATE inventory
+                SET total_quantity = total_quantity - ?
+                WHERE item_id = ?
+                AND category <> 'services'
+                AND total_quantity >= ?
             ");
+            $updateInventory->execute([(int)$quantity, (int)$product_id, (int)$quantity]);
 
-            $updateInventory->execute([
-                ':quantity' => $quantity,
-                ':item_id' => $product_id
-            ]);
+            if ($updateInventory->rowCount() === 0) {
+                $chk = $db->prepare("SELECT item_name, category FROM inventory WHERE item_id = ?");
+                $chk->execute([(int)$product_id]);
+                $inv = $chk->fetch(PDO::FETCH_ASSOC);
+
+                if (!$inv) {
+                    throw new Exception("Item not found (ID {$product_id}).");
+                }
+                if ($inv['category'] !== 'services') {
+                    throw new Exception("Not enough stock for {$inv['item_name']}.");
+                }
+            }
         }
 
         // Create notification
@@ -128,7 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($db->inTransaction()) {
             $db->rollBack();
         }
-        echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => $e->getMessage() . ' (line ' . $e->getLine() . ')']);
     }
 
 } else {

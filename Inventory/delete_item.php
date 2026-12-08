@@ -35,8 +35,11 @@ try {
         exit;
     }
 
-    // Verify password
-    if (!password_verify($password, $admin['password_hash'])) {
+    // Verify password (SHA-256)
+    $inputHash  = hash('sha256', $password);
+    $storedHash = trim($admin['password_hash']);
+
+    if (!hash_equals(strtolower($storedHash), strtolower($inputHash))) {
         echo json_encode(["success" => false, "message" => "Invalid admin password."]);
         exit;
     }

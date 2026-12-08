@@ -174,18 +174,20 @@ $db = $database->getConnect();
 
                                             echo '
                                             <div class="inventory-card bg-white border border-gray-200 rounded-xl shadow-md hover:shadow-lg transition p-4 flex flex-col items-center" 
-                                                data-category="' . strtolower($category) . '" 
+                                                data-item-id="' . $item_id . '"
+                                                data-price="' . (float)$row['price'] . '"
+                                                data-category="' . strtolower($category) . '"
                                                 data-for-sale="' . $forSale . '">
                                                 <img src="../Assets/' . $item_image . '" alt="' . $item_name . '" class="w-24 h-24 object-cover rounded-lg mb-3">
                                                 <h2 class="text-lg font-semibold text-gray-800 text-center mb-1">' . $item_name . '</h2>
                                                 ' . (strtolower($category) === 'services' ? '' : '
                                                 <p class="text-sm text-gray-600 mb-1">
-                                                    Quantity: <span class="font-medium">' . $quantity . '</span>
+                                                    Quantity: <span class="js-qty font-medium">' . $quantity . '</span>
                                                 </p>
                                                 ') . '
-                                                <p class="text-sm text-gray-600 mb-1">Price: <span class="font-medium text-blue-600">₱' . $price . '</span></p>
+                                                <p class="text-sm text-gray-600 mb-1">Price: <span class="js-price font-medium text-blue-600">₱' . $price . '</span></p>
                                                 ' . (strtolower($category) === 'services' ? '' : '
-                                                <p class="text-sm font-semibold ' . $statusColor . ' px-3 py-1 rounded-full mb-3">
+                                                <p class="js-status text-sm font-semibold ' . $statusColor . ' px-3 py-1 rounded-full mb-3">
                                                     ' . $status . '
                                                 </p>
                                                 ') . '
@@ -320,16 +322,14 @@ $db = $database->getConnect();
                             category.toLowerCase() === "services";
 
             // Get quantity only if the item has a quantity field
-            const quantityElement = card.querySelector('p span');
+            const quantityElement = card.querySelector('.js-qty');
             const quantity = quantityElement ? quantityElement.innerText : 0;
 
             // Get price regardless of category
             const priceElement = Array.from(card.querySelectorAll('p'))
                 .find(p => p.textContent.includes('Price:'));
 
-            const price = priceElement
-                ? priceElement.querySelector('span').innerText.replace('₱', '').trim()
-                : '0.00';
+            const price = card.dataset.price || '0.00';
 
             const modal = document.createElement('div');
             modal.className = "fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50";
@@ -480,6 +480,17 @@ $db = $database->getConnect();
             modal.remove();
         }
 
+        function updateStatusBadge(card, qty) {
+            const badge = card.querySelector('.js-status');
+            if (!badge) return;
+            let text, color;
+            if (qty > 20)      { text = 'In Stock';     color = 'text-green-600 bg-green-100'; }
+            else if (qty > 0)  { text = 'Low Stock';    color = 'text-yellow-600 bg-yellow-100'; }
+            else               { text = 'Out of Stock'; color = 'text-red-600 bg-red-100'; }
+            badge.className = `js-status text-sm font-semibold ${color} px-3 py-1 rounded-full mb-3`;
+            badge.textContent = text;
+        }
+
         function saveItem(event, itemId, category) {
             event.preventDefault();
 
@@ -517,41 +528,34 @@ $db = $database->getConnect();
                 })
                 .then(res => res.json())
                 .then(data => {
-                    // ✅ Show server-side errors
                     if (!data.success) {
                         Swal.fire('Error', data.message || 'Failed to update item.', 'error');
                         return;
                     }
+
+                    // Update the card first, so it can't be skipped by an error later
+                    const card = document.querySelector(`.inventory-card[data-item-id="${itemId}"]`);
+                    if (card) {
+                        card.querySelector('h2').innerText = newName;
+                        card.dataset.price = parseFloat(newPrice);
+                        card.querySelector('.js-price').innerText =
+                            '₱' + parseFloat(newPrice).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
+                        if (newQty !== null) {
+                            const qtyEl = card.querySelector('.js-qty');
+                            if (qtyEl) qtyEl.innerText = newQty;
+                            updateStatusBadge(card, parseInt(newQty));
+                        }
+                        card.setAttribute('data-for-sale', forSale);
+                    }
+
+                    document.querySelector('.fixed.inset-0')?.remove();
 
                     Swal.fire({
                         icon: 'success',
                         title: 'Updated Successfully',
                         text: 'The item details have been updated.',
                         confirmButtonColor: '#3085d6',
-                    }).then(() => {
-
-                        // Close modal
-                        document.querySelector('.fixed.inset-0')?.remove();
-
-                        // Update card DOM
-                        const card = document.querySelector(`[onclick="editItem(${itemId})"]`).closest('.inventory-card');
-
-                        // Update name
-                        card.querySelector('h2').innerText = newName;
-
-                        // Update quantity (only for non-gallons)
-                        if (newQty !== null) {
-                            card.querySelector('p:nth-child(3) span').innerText = newQty;
-                        }
-
-                        // Update price
-                        card.querySelector('p:nth-child(4) span').innerText = `₱${parseFloat(newPrice).toFixed(2)}`;
-
-                        // Update for sale attribute on card
-                        card.setAttribute('data-for-sale', forSale);
-
-                        // Remove grayed-out effect if any
-                        card.classList.remove('opacity-50');
                     });
                 })
                 .catch(() => Swal.fire('Error', 'Request failed.', 'error'));

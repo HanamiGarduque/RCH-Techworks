@@ -1,9 +1,8 @@
 <?php
-// Order/customer_cancel_order.php - Customer cancels their OWN order
-// MUST return pure JSON only
+// Order/customer_cancel_order.php - Customer cancels their OWN order (PENDING only)
 ob_start();
 require_once __DIR__ . '/../session.php';
-redirectIfRoleMismatch('customer'); // only customers can access
+redirectIfRoleMismatch('customer');
 
 require_once '../Database/db_connection.php';
 require_once '../Notification/send_notification.php';
@@ -11,7 +10,6 @@ require_once '../Notification/email.php';
 
 header('Content-Type: application/json');
 
-// Helper: discard ALL stray output and send clean JSON only
 function sendJson(array $payload) {
     while (ob_get_level() > 0) { ob_end_clean(); }
     echo json_encode($payload);
@@ -21,100 +19,76 @@ function sendJson(array $payload) {
 $database = new Database();
 $db = $database->getConnect();
 
-// Get JSON input
 $data = json_decode(file_get_contents("php://input"), true);
 $orderNumber = $data['order_number'] ?? null;
-$reason = $data['reason'] ?? null;
+$reason = trim($data['reason'] ?? '');
 
-// Validate inputs
-if (!$orderNumber) {
-    sendJson(['success' => false, 'message' => 'Order number is required.']);
-}
+if (!$orderNumber) sendJson(['success' => false, 'message' => 'Order number is required.']);
+if ($reason === '') sendJson(['success' => false, 'message' => 'Please select a cancellation reason.']);
+$reason = mb_substr($reason, 0, 255);
 
-if (!$reason || trim($reason) === '') {
-    sendJson(['success' => false, 'message' => 'Cancellation reason is required.']);
-}
-
-// FIX 1: Your session uses $_SESSION['id'], NOT $_SESSION['user_id']
-// Support both so it never breaks again
 $loggedInUserId = $_SESSION['id'] ?? $_SESSION['user_id'] ?? null;
-if (!$loggedInUserId) {
-    sendJson(['success' => false, 'message' => 'Session expired. Please log in again.']);
-}
+if (!$loggedInUserId) sendJson(['success' => false, 'message' => 'Session expired. Please log in again.']);
 
 try {
     $db->beginTransaction();
 
-    // Verify the order exists AND belongs to the logged-in customer
-    $checkOrder = $db->prepare("SELECT r.refill_id, r.order_status, u.user_id, u.name, u.email 
-                                FROM water_refills r
-                                LEFT JOIN users u ON r.user_id = u.user_id
-                                WHERE r.order_number = :order_number
-                                AND u.user_id = :user_id
-                                LIMIT 1");
-    $checkOrder->bindParam(':order_number', $orderNumber);
-    $checkOrder->bindParam(':user_id', $loggedInUserId);
-    $checkOrder->execute();
-    
-    if ($checkOrder->rowCount() === 0) {
+    // FOR UPDATE prevents a race with admin assigning a rider at the same moment
+    $check = $db->prepare("SELECT r.refill_id, r.order_status, r.rider_id, u.user_id, u.name, u.email
+                           FROM water_refills r
+                           INNER JOIN users u ON r.user_id = u.user_id
+                           WHERE r.order_number = :on AND r.user_id = :uid
+                           LIMIT 1 FOR UPDATE");
+    $check->execute([':on' => $orderNumber, ':uid' => $loggedInUserId]);
+    $order = $check->fetch(PDO::FETCH_ASSOC);
+
+    if (!$order) {
         $db->rollBack();
         sendJson(['success' => false, 'message' => 'Order not found or not yours.']);
     }
 
-    $order = $checkOrder->fetch(PDO::FETCH_ASSOC);
-
-    // Check if order is already cancelled or delivered
-    if ($order['order_status'] === 'cancelled') {
+    // PENDING ONLY
+    if ($order['order_status'] !== 'pending') {
         $db->rollBack();
-        sendJson(['success' => false, 'message' => 'Order is already cancelled.']);
+        sendJson(['success' => false, 'message' => 'Only pending orders can be cancelled. This order is already "' . str_replace('_', ' ', $order['order_status']) . '".']);
     }
 
-    if ($order['order_status'] === 'delivered') {
+    $upd = $db->prepare("UPDATE water_refills
+                         SET order_status = 'cancelled', delay_reason = :reason, rider_id = NULL
+                         WHERE order_number = :on AND user_id = :uid AND order_status = 'pending'");
+    $upd->execute([':reason' => $reason, ':on' => $orderNumber, ':uid' => $loggedInUserId]);
+
+    if ($upd->rowCount() === 0) {
         $db->rollBack();
-        sendJson(['success' => false, 'message' => 'Cannot cancel a delivered order.']);
-    }
-
-    // Update the order status to cancelled and save the reason
-    $updateQuery = "UPDATE water_refills 
-                    SET order_status = 'cancelled', delay_reason = :reason 
-                    WHERE order_number = :order_number";
-    $stmt = $db->prepare($updateQuery);
-    $stmt->bindParam(':reason', $reason);
-    $stmt->bindParam(':order_number', $orderNumber);
-    $stmt->execute();
-
-    // Create a notification for the customer (self) - never let it break the cancel
-    try {
-        $notificationTitle = "Order Cancelled - #$orderNumber";
-        $notificationMessage = "Your order #$orderNumber has been cancelled. Reason: $reason";
-        $notificationLink = "Customer/order_details.php?order_number=" . $orderNumber;
-        createNotification($db, $order['user_id'], $notificationTitle, $notificationMessage, $notificationLink);
-    } catch (Throwable $e) {
-        error_log('Customer cancel notification failed: ' . $e->getMessage());
-    }
-
-    // Send email to customer - NEVER let email break JSON or roll back the cancel
-    // sendEmail() now logs instead of echoing, but still wrap it for safety
-    try {
-        notifyCustomerDeliveryCancelled($order['email'], $order['name'], $orderNumber, $reason);
-    } catch (Throwable $emailErr) {
-        error_log('Customer cancel email failed for ' . $orderNumber . ': ' . $emailErr->getMessage());
-        // Do NOT roll back - cancellation already succeeded
+        sendJson(['success' => false, 'message' => 'Order can no longer be cancelled.']);
     }
 
     $db->commit();
 
-    sendJson([
-        'success' => true,
-        'message' => 'Order cancelled successfully.'
-    ]);
+    // ---- Everything below must never break the JSON / undo the cancel ----
+    try {
+        createNotification($db, $order['user_id'], "Order Cancelled - #$orderNumber",
+            "Your order #$orderNumber has been cancelled. Reason: $reason",
+            "Customer/order_details.php?order_number=" . $orderNumber);
 
-} catch (PDOException $e) {
-    if ($db->inTransaction()) $db->rollBack();
-    error_log('Database Error in customer_cancel_order.php: ' . $e->getMessage());
-    sendJson(['success' => false, 'message' => 'Database error occurred.']);
+        $admins = $db->query("SELECT user_id FROM users WHERE role = 'admin'")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($admins as $admin) {
+            createNotification($db, $admin['user_id'], 'Order Cancelled',
+                "Order #$orderNumber was cancelled by {$order['name']}. Reason: $reason",
+                "Order/order_details.php?order_number=" . $orderNumber);
+        }
+    } catch (Throwable $e) { error_log('Cancel notification failed: ' . $e->getMessage()); }
+
+    try { notifyCustomerDeliveryCancelled($order['email'], $order['name'], $orderNumber, $reason); }
+    catch (Throwable $e) { error_log('Cancel email failed: ' . $e->getMessage()); }
+
+    try { notifyAdminOrderCancelled($order['refill_id'], $orderNumber, $order['name'], $reason); }
+    catch (Throwable $e) { error_log('Admin cancel email failed: ' . $e->getMessage()); }
+
+    sendJson(['success' => true, 'message' => 'Order cancelled successfully.']);
+
 } catch (Throwable $e) {
     if ($db->inTransaction()) $db->rollBack();
-    error_log('Error in customer_cancel_order.php: ' . $e->getMessage());
-    sendJson(['success' => false, 'message' => 'An error occurred while cancelling order.']);
+    error_log('customer_cancel_order.php: ' . $e->getMessage());
+    sendJson(['success' => false, 'message' => 'An error occurred while cancelling the order.']);
 }
