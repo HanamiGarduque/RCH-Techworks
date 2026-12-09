@@ -746,7 +746,7 @@ function updateQuantityManual(itemId, value) {
                     window.open('../Receipts/receipts_manager.php', '_blank');
                     resetPOS();
                 } else if (result.isDenied) {
-                    printReceipt(data, orderId);
+                    window.open('../Receipts/walkin_receipt.php?order_id=' + encodeURIComponent(orderId), '_blank');
                     resetPOS();
                 } else {
                     resetPOS();
