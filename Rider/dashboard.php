@@ -338,7 +338,8 @@
              on_delivery: { text: 'On the Way', cls: 'bg-green-100 text-green-700' },
              delivery_delayed: { text: 'Delivery Delayed', cls: 'bg-orange-100 text-orange-700' },
              delivered: { text: 'Delivered', cls: 'bg-green-100 text-green-700' },
-             processed: { text: 'Processed', cls: 'bg-gray-100 text-gray-600' }
+             processed: { text: 'Processed', cls: 'bg-gray-100 text-gray-600' },
+             decline_pending: { text: 'For Review', cls: 'bg-yellow-100 text-yellow-700' }
              
          };
          function statusBadgeHTML(status) { const b = ORDER_STATUS_BADGE[status] || { text: status || 'Unknown', cls: 'bg-gray-100 text-gray-600' }; return `<span class="text-xs ${b.cls} px-2.5 py-1 rounded-full font-semibold">${b.text}</span>`; }

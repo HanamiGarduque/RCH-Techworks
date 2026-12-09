@@ -28,7 +28,7 @@ try {
     // --- DECLINED: THIS is what was missing ---
     $declined = 0;
     try {
-        $q = $db->prepare("SELECT COUNT(*) FROM rider_decline_logs WHERE rider_id = ?");
+        $q = $db->prepare("SELECT COUNT(*) FROM rider_decline_logs WHERE rider_id = ? AND status = 'approved'");
         $q->execute([$rider_id]); $declined = (int)$q->fetchColumn();
     } catch (Exception $e) {
         $declined = 0; // table doesn't exist yet = 0 declines, don't crash

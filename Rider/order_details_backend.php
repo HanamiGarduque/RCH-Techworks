@@ -151,7 +151,8 @@ function getStatusInfo($status) {
         'on_delivery' => ['text' => 'On Delivery', 'color' => 'blue', 'icon' => 'bi-truck'],
         'delivery_delayed' => ['text' => 'Delivery Delayed', 'color' => 'red', 'icon' => 'bi-exclamation-circle'],
         'delivered' => ['text' => 'Delivered', 'color' => 'green', 'icon' => 'bi-check-lg'],
-        'cancelled' => ['text' => 'Cancelled', 'color' => 'gray', 'icon' => 'bi-x-circle']
+        'cancelled' => ['text' => 'Cancelled', 'color' => 'gray', 'icon' => 'bi-x-circle'],
+        'decline_pending' => ['text' => 'For Review - Waiting for Admin', 'color' => 'yellow', 'icon' => 'bi-hourglass-split']
     ];
     return $status_map[$status] ?? ['text' => 'Unknown', 'color' => 'gray', 'icon' => 'bi-question-circle'];
 }

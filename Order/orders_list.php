@@ -29,6 +29,18 @@ $stats = [
     'pending' => $pendingOrders,
     'this_month' => $thisMonthOrders
 ];
+
+// ---- DECLINE REVIEWS (pending only) ----
+$declineStmt = $db->query("
+  SELECT d.*, u.name AS rider_name, w.order_status, w.pickup_datetime, w.delivery_datetime
+  FROM rider_decline_logs d
+  LEFT JOIN users u ON u.user_id = d.rider_id
+  LEFT JOIN water_refills w ON w.refill_id = d.refill_id
+  WHERE d.status = 'pending'
+  ORDER BY d.declined_at DESC
+");
+$pendingDeclines = $declineStmt->fetchAll(PDO::FETCH_ASSOC);
+$pendingDeclineCount = count($pendingDeclines);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -50,23 +62,22 @@ $stats = [
         }
 
         .page-container {
-            height: 100vh;
+            min-height: 100vh;
             display: flex;
             flex-direction: column;
-            overflow: hidden;
         }
 
         .content-wrapper {
             flex: 1;
             display: flex;
             flex-direction: column;
-            overflow: hidden;
+            overflow: visible;
         }
 
         .table-scroll-container {
-            overflow-y: auto;
+            overflow-y: visible;
             overflow-x: auto;
-            flex: 1;
+            flex: none;
         }
 
         ::-webkit-scrollbar {
@@ -98,12 +109,12 @@ $stats = [
 </head>
 
 <body class="bg-gray-50">
-    <div class="flex h-screen overflow-hidden">
+    <div class="flex min-h-screen">
         <!-- Sidebar -->
         <script src="../Admin/includes/sidebar.js"></script>
 
         <!-- Main Content -->
-        <div class="flex-1 ml-20 group-hover:ml-64 transition-all duration-300 ease-in-out overflow-hidden">
+        <div class="flex-1 ml-20 group-hover:ml-64 transition-all duration-300 ease-in-out">
             <div class="page-container">
                 <!-- Header -->
                 <?php
@@ -165,6 +176,64 @@ $stats = [
                         </div>
                     </div>
 
+                    <!-- Decline Reviews Section -->
+                    <div class="bg-white rounded-lg shadow-lg flex flex-col overflow-hidden flex-shrink-0 mb-4">
+                        <div class="p-6 border-b border-gray-200 flex-shrink-0">
+                            <h2 class="text-xl font-semibold text-blue-600 flex items-center justify-between">
+                                <span class="flex items-center">
+                                    <i class="fas fa-user-xmark mr-2"></i>Decline Reviews - Waiting for Admin
+                                </span>
+                                <?php if ($pendingDeclineCount > 0): ?>
+                                    <span class="px-3 py-1 bg-red-100 text-red-700 rounded-full text-xs font-medium"><?= $pendingDeclineCount ?> Pending</span>
+                                <?php else: ?>
+                                    <span class="px-3 py-1 bg-green-100 text-green-700 rounded-full text-xs font-medium">All Clear</span>
+                                <?php endif; ?>
+                            </h2>
+                            <p class="text-sm text-gray-500 mt-1">Approve to return the order to the Admin pool for reassignment. Reject to return it to the same rider — decline will NOT count.</p>
+                        </div>
+
+                        <?php if (empty($pendingDeclines)): ?>
+                            <div class="p-6 text-center text-gray-500">
+                                <i class="fas fa-circle-check text-green-500 text-2xl mb-2 block"></i>
+                                <p class="text-sm">No pending declines.</p>
+                            </div>
+                        <?php else: ?>
+                            <div class="table-scroll-container" style="max-height: 320px; overflow-y: auto;">
+                                <table class="min-w-full text-sm text-left text-gray-700">
+                                    <thead class="bg-blue-50 border-b border-gray-200 sticky top-0 z-10">
+                                        <tr>
+                                            <th class="px-6 py-4 text-center font-semibold min-w-">Order Number</th>
+                                            <th class="px-6 py-4 text-center font-semibold min-w-">Rider</th>
+                                            <th class="px-6 py-4 text-center font-semibold min-w-">Decline Reason</th>
+                                            <th class="px-6 py-4 text-center font-semibold min-w-">Declined At</th>
+                                            <th class="px-6 py-4 text-center font-semibold min-w-">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <?php foreach ($pendingDeclines as $d): ?>
+                                            <tr class="border-b divide-x divide-gray-200 hover:bg-gray-50">
+                                                <td class="px-6 py-4 text-center font-semibold text-gray-700"><?= htmlspecialchars($d['order_number'] ?? '') ?></td>
+                                                <td class="px-6 py-4 text-center text-gray-700"><?= htmlspecialchars($d['rider_name'] ?? 'Unknown rider') ?></td>
+                                                <td class="px-6 py-4 text-gray-700"><?= htmlspecialchars($d['decline_reason'] ?? '') ?></td>
+                                                <td class="px-6 py-4 text-center text-gray-700"><?= htmlspecialchars($d['declined_at'] ?? '') ?></td>
+                                                <td class="px-6 py-4 text-center">
+                                                    <div class="flex gap-2 justify-center">
+                                                        <button onclick="reviewDecline(<?= (int)$d['decline_id'] ?>,'approve')" class="inline-flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition hover:scale-105">
+                                                            <i class="fas fa-check"></i> Approve
+                                                        </button>
+                                                        <button onclick="reviewDecline(<?= (int)$d['decline_id'] ?>,'reject')" class="inline-flex items-center gap-2 bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-lg font-medium transition hover:scale-105">
+                                                            <i class="fas fa-xmark"></i> Reject
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        <?php endforeach; ?>
+                                    </tbody>
+                                </table>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+
                     <!-- Main Table Container -->
                     <div class="bg-white rounded-lg shadow-lg flex flex-col overflow-hidden flex-1">
                         <!-- Search and Filter Section - Fixed -->
@@ -175,7 +244,7 @@ $stats = [
 
                             <div class="flex flex-col lg:flex-row lg:flex-wrap gap-4">
                                 <!-- Search Bar -->
-                                <div class="flex-1 min-w-full lg:min-w-[300px]">
+                                <div class="flex-1 min-w-full lg:min-w-">
                                     <label class="text-sm font-medium text-gray-700 mb-2 block">
                                         <i class="fas fa-search mr-2 text-blue-500"></i>Search Orders
                                     </label>
@@ -194,7 +263,7 @@ $stats = [
                                 </div>
 
                                 <!-- Status Filter -->
-                                <div class="w-full sm:w-auto lg:w-[200px]">
+                                <div class="w-full sm:w-auto lg:w-">
                                     <label class="text-sm font-medium text-gray-700 mb-2 block">
                                         <i class="fas fa-filter mr-2 text-blue-500"></i>Status
                                     </label>
@@ -215,7 +284,7 @@ $stats = [
                                 </div>
 
                                 <!-- Date Range Filter -->
-                                <div class="flex-1 lg:w-[380px]">
+                                <div class="flex-1 lg:w-">
                                     <label class="text-sm font-medium text-gray-700 mb-2 block">
                                         <i class="fas fa-calendar mr-2 text-blue-500"></i>Date Range
                                     </label>
@@ -248,13 +317,13 @@ $stats = [
                             <table id="ordersTable" class="min-w-full text-sm text-left text-gray-700">
                                 <thead class="bg-blue-50 border-b border-gray-200 sticky top-0 z-10">
                                     <tr>
-                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-[80px]" onclick="sortTable(0)">#</th>
-                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-[150px]" onclick="sortTable(1)">Order Number ⬍</th>
-                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-[150px]" onclick="sortTable(2)">Customer Name ⬍</th>
-                                        <th class="px-6 py-4 text-center font-semibold min-w-[200px]">Address</th>
-                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-[130px]" onclick="sortTable(4)">Date ⬍</th>
-                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-[120px]" onclick="sortTable(5)">Amount ⬍</th>
-                                        <th class="px-6 py-4 text-center font-semibold min-w-[150px]">Actions</th>
+                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-" onclick="sortTable(0)">#</th>
+                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-" onclick="sortTable(1)">Order Number ⬍</th>
+                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-" onclick="sortTable(2)">Customer Name ⬍</th>
+                                        <th class="px-6 py-4 text-center font-semibold min-w-">Address</th>
+                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-" onclick="sortTable(4)">Date ⬍</th>
+                                        <th class="px-6 py-4 text-center font-semibold cursor-pointer min-w-" onclick="sortTable(5)">Amount ⬍</th>
+                                        <th class="px-6 py-4 text-center font-semibold min-w-">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -336,6 +405,30 @@ $stats = [
     <script src="..Admin/includes/admin_toast.js"></script>
 
     <script>
+        // Decline Review - Approve / Reject (same backend as Admin/decline_review.php)
+        function reviewDecline(id, action) {
+          Swal.fire({
+            title: action === 'approve' ? 'Approve this decline?' : 'Reject this decline?',
+            text: action === 'approve' ? 'Order will go back to Admin pool for reassignment.' : 'Order will go back to the SAME rider. Decline will NOT count.',
+            icon: action === 'approve' ? 'question' : 'warning',
+            input: 'textarea', inputPlaceholder: 'Admin note (optional)',
+            showCancelButton: true,
+            confirmButtonText: action === 'approve' ? 'Yes, Approve' : 'Yes, Reject',
+            confirmButtonColor: action === 'approve' ? '#16a34a' : '#dc2626'
+          }).then(r => {
+            if (!r.isConfirmed) return;
+            const fd = new FormData();
+            fd.append('decline_id', id); fd.append('action', action); fd.append('admin_note', r.value || '');
+            fetch('../Admin/review_decline_backend.php', { method: 'POST', body: fd }).then(x => x.text()).then(t => {
+              let d; try { d = JSON.parse(t); } catch(e) { throw new Error('Backend did not return JSON. Got: ' + t.slice(0,200)); }
+              if (d.success) { Swal.fire({icon:'success', title:'Done', text:d.message}).then(()=>location.reload()); }
+              else Swal.fire({icon:'error', title:'Error', text:d.error || 'Failed'});
+            }).catch(err => {
+              Swal.fire({icon:'error', title:'Request failed', text: err.message});
+            });
+          });
+        }
+
         // Status color mapping (keeping for reference if needed elsewhere)
         const statusColors = {
             'pending': { bg: 'bg-yellow-100', text: 'text-yellow-700', icon: 'fa-clock' },

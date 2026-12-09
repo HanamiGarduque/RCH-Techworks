@@ -138,7 +138,8 @@
             on_delivery: { step: 4, color: "bg-blue-700", text: "On Delivery", icon: "bi-truck" },
             delivery_delayed: { step: 4, color: "bg-red-500", text: "Delivery Delayed", icon: "bi-exclamation-circle" },
             delivered: { step: 5, color: "bg-green-600", text: "Delivered", icon: "bi-check-lg" },
-            cancelled: { step: -1, color: "bg-gray-700", text: "Cancelled", icon: "bi-x-circle" }
+            cancelled: { step: -1, color: "bg-gray-700", text: "Cancelled", icon: "bi-x-circle" },
+            decline_pending: { step: 1, color: "bg-yellow-500", text: "For Review - Waiting for Admin", icon: "bi-hourglass-split" }
         };
         const riderIcon = L.divIcon({ html: '<div class="rider-pulse"><div class="dot"><i class="bi bi-truck"></i></div></div>', className: '', iconSize: [36, 36], iconAnchor: [18, 18], popupAnchor: [0, -18] });
         const customerIcon = L.divIcon({ html: '<div class="customer-pin"><i class="bi bi-house-fill"></i></div>', className: '', iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -15] });
@@ -225,12 +226,13 @@
             else if (status === 'picked_up') { html = `<button onclick="startDelivery()" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition flex items-center justify-center gap-2 shadow-lg"><i class="bi bi-truck"></i> Start Delivery</button>`; }
             else if (status === 'on_delivery') { html = `<button onclick="goToQRScanner()" class="w-full py-3 bg-green-600 text-white rounded-xl font-bold hover:bg-green-700 transition flex items-center justify-center gap-2 shadow-lg mb-2"><i class="bi bi-check-lg"></i> Complete Delivery</button><button onclick="openDelayModal('delivery')" class="w-full py-3 bg-red-500 text-white rounded-xl font-bold hover:bg-red-600 transition flex items-center justify-center gap-2 shadow-lg"><i class="bi bi-exclamation-circle"></i> Delay</button>`; }
             else if (status === 'delivery_delayed') { html = `<button onclick="requestReschedule('delivery')" class="w-full py-3 bg-purple-600 text-white rounded-xl font-bold hover:bg-purple-700 transition flex items-center justify-center gap-2 shadow-lg"><i class="bi bi-calendar-event"></i> Request Reschedule from Admin</button>`; }
+            else if (status === 'decline_pending') { html = `<div class="bg-yellow-50 border border-yellow-200 rounded-xl p-3 mb-1 text-center text-sm text-yellow-800"><b>Decline sent for Admin review.</b><br>This order stays in Active as For Review until Admin approves or rejects it.</div><button disabled class="w-full py-3 bg-yellow-500 text-white rounded-xl font-bold cursor-not-allowed flex items-center justify-center gap-2 shadow-lg"><i class="bi bi-hourglass-split"></i> Waiting for Admin Decision</button>`; }
             else if (status === 'delivered' || status === 'cancelled') { html = `<button disabled class="w-full py-3 bg-gray-400 text-white rounded-xl font-bold cursor-not-allowed flex items-center justify-center gap-2 shadow-lg"><i class="bi bi-check-lg"></i> ${status === 'delivered' ? 'Order Completed' : 'Order Cancelled'}</button>`; }
             buttonsEl.innerHTML = html;
         }
         async function respondAssignment(action) {
             if (action === 'decline') {
-                const r = await Swal.fire({ title: 'Decline this order?', text: 'This will be recorded in your performance and Admin will reassign it.', icon: 'warning', input: 'text', inputPlaceholder: 'Reason (optional)', showCancelButton: true, confirmButtonText: 'Yes, Decline', confirmButtonColor: '#dc2626', cancelButtonColor: '#6b7280' });
+                const r = await Swal.fire({ title: 'Decline this order?', text: 'This will be sent for Admin review. Order will stay in Active as For Review until Admin decides.', icon: 'warning', input: 'text', inputPlaceholder: 'Reason (optional)', showCancelButton: true, confirmButtonText: 'Yes, Decline', confirmButtonColor: '#dc2626', cancelButtonColor: '#6b7280' });
                 if (!r.isConfirmed) return;
                 return sendRespond('decline', r.value || 'Declined assignment');
             }

@@ -36,20 +36,26 @@ try {
         exit;
     }
 
-    // DECLINE -> back to processed, rider freed, log it, notify ONLY admin
-    $log = $db->prepare("INSERT INTO rider_decline_logs (refill_id, order_number, rider_id, decline_reason) VALUES (:r,:o,:rid,:reason)");
+    // DECLINE -> PENDING ADMIN REVIEW, NOT instant reassign
+    // FIXED to match your real table: decline_reason (not reason), status, declined_at (not created_at)
+    $log = $db->prepare("INSERT INTO rider_decline_logs (refill_id, order_number, rider_id, decline_reason, status, declined_at) VALUES (:r,:o,:rid,:reason,'pending',NOW())");
     $log->execute([':r'=>$order['refill_id'], ':o'=>$order_number, ':rid'=>$rider_id, ':reason'=>$reason]);
 
-    $upd = $db->prepare("UPDATE water_refills SET order_status='processed', rider_id=NULL WHERE order_number=:o");
+    // HOLD the order: do NOT clear rider_id, do NOT set to processed.
+    // decline_pending = waiting for Admin to Approve / Reject.
+    // It will disappear from Rider Active (Active only shows assigned / pickup_in_progress / etc.)
+    // so rider can't decline twice, but Admin still sees who it belongs to.
+    $upd = $db->prepare("UPDATE water_refills SET order_status='decline_pending' WHERE order_number=:o");
     $upd->execute([':o'=>$order_number]);
 
     // Notify ONLY admins — not customer, not other riders
+    // Link goes to Decline Review, NOT to order_details, so Admin can Approve / Reject
     $admins = $db->query("SELECT user_id FROM users WHERE role='admin' AND status='active'")->fetchAll(PDO::FETCH_COLUMN);
     foreach ($admins as $admin_id) {
-        createNotification($db, $admin_id, "Rider declined Order #$order_number", "Rider declined this order. Please reassign a new rider. Reason: $reason", "/Order/order_details.php?order_number=$order_number");
+        createNotification($db, $admin_id, "Decline needs review - Order #$order_number", "Rider declined this order. Please review: Approve to reassign, or Reject to return it to the rider. Reason: $reason", "/Admin/decline_review.php");
     }
     $db->commit();
-    echo json_encode(['success'=>true,'new_status'=>'processed','message'=>'Declined. Recorded in your performance. Admin notified for reassignment.']);
+    echo json_encode(['success'=>true,'new_status'=>'decline_pending','message'=>'Decline sent for Admin review. Wait for Admin decision.']);
 } catch (Exception $e) {
     if ($db->inTransaction()) $db->rollBack();
     error_log('respond_assignment: '.$e->getMessage());
