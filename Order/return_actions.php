@@ -78,11 +78,16 @@ function build_return_items(PDO $db, array $o, array $reqItems): array {
 }
 
 function insert_return(PDO $db, array $o, array $f, array $rows, float $refund): int {
+    $num = null;
     for ($try = 0; $try < 5; $try++) {
-        $num = 'RTN' . date('ymd') . random_int(1000, 9999);
-        $c = $db->prepare('SELECT 1 FROM order_returns WHERE return_number = ?'); $c->execute([$num]);
-        if (!$c->fetch()) break;
+        $candidate = 'RTN' . date('ymd') . random_int(1000, 9999);
+        $c = $db->prepare('SELECT 1 FROM order_returns WHERE return_number = ?'); $c->execute([$candidate]);
+        if (!$c->fetch()) {
+            $num = $candidate;
+            break;
+        }
     }
+    if ($num === null) throw new RuntimeException('Could not generate a unique return number.');
     $db->prepare("INSERT INTO order_returns (return_number, source, order_id, order_number, customer_id, customer_name, request_type,
                     category, reason, description, resolution, status, refund_amount, receipt_checked, admin_id, approved_at)
                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")

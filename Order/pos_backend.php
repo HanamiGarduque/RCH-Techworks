@@ -34,6 +34,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
+    $db = null;
+
     try {
         $database = new Database();
         $db = $database->getConnect();
