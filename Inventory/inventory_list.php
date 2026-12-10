@@ -140,7 +140,8 @@ $db = $database->getConnect();
                                             i.price,
                                             i.category,
                                             i.for_sale,
-                                            i.total_quantity AS quantity
+                                            i.total_quantity AS quantity,
+                                            i.damaged_quantity AS damaged
                                         FROM inventory i
                                         ORDER BY 
                                             CASE WHEN i.category = 'services' THEN 0 ELSE 1 END,
@@ -155,6 +156,7 @@ $db = $database->getConnect();
                                             $item_id = htmlspecialchars($row['item_id']);
                                             $item_name = htmlspecialchars($row['item_name']);
                                             $quantity = (int)$row['quantity'];
+                                            $damaged = (int)($row['damaged'] ?? 0);
                                             $category = htmlspecialchars($row['category']);
                                             $price = number_format((float)$row['price'], 2);
                                             $item_image = htmlspecialchars($row['item_image']);
@@ -184,6 +186,7 @@ $db = $database->getConnect();
                                                 <p class="text-sm text-gray-600 mb-1">
                                                     Quantity: <span class="js-qty font-medium">' . $quantity . '</span>
                                                 </p>
+                                                ' . ($damaged > 0 ? '<p class="text-xs text-red-600 mb-1"><i class="fas fa-triangle-exclamation mr-1"></i>Damaged: <span class="font-semibold">' . $damaged . '</span></p>' : '') . '
                                                 ') . '
                                                 <p class="text-sm text-gray-600 mb-1">Price: <span class="js-price font-medium text-blue-600">₱' . $price . '</span></p>
                                                 ' . (strtolower($category) === 'services' ? '' : '

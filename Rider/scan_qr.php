@@ -24,6 +24,7 @@ if ($user_id <= 0 && $refill_id <= 0) {
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <style>
         body { font-family: 'Poppins', sans-serif; }
         .phone-shell { width: 340px; height: 680px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); display: flex; flex-direction: column; overflow: hidden; position: relative; z-index: 1; }
@@ -200,16 +201,42 @@ function showError(message) {
     setTimeout(() => { document.getElementById('error-message').style.display = 'none'; }, 4000);
 }
 function manualEntry() {
-    const code = prompt("Enter Transaction QR code manually (ORD...):");
-    if (code && code.trim()) {
-        const check = isCorrectQR(code.trim());
-        if (!check.ok) { showError(check.reason); return; }
+    Swal.fire({
+        title: 'Manual Entry',
+        html: 'Type the <b>Transaction QR code</b> shown by the customer.<br><span style="font-size:12px;color:#6b7280">Example: ' + ORDER_NUMBER.substring(0, 6) + '...</span>',
+        input: 'text',
+        inputPlaceholder: 'ORD...',
+        inputAttributes: { autocapitalize: 'characters', autocomplete: 'off', spellcheck: 'false' },
+        showCancelButton: true,
+        confirmButtonText: 'Verify',
+        cancelButtonText: 'Cancel',
+        confirmButtonColor: '#2563eb',
+        cancelButtonColor: '#6b7280',
+        width: 300,
+        // Wrong or empty entries show a red message inside the popup so the rider can retry without closing it
+        inputValidator: (value) => {
+            if (!value || !value.trim()) return 'Please enter the order number.';
+            const check = isCorrectQR(value.trim().toUpperCase());
+            if (!check.ok) return check.reason;
+        }
+    }).then((result) => {
+        if (!result.isConfirmed) return;
+        const check = isCorrectQR(result.value.trim().toUpperCase());
+        if (!check.ok) { Swal.fire({ icon: 'error', title: 'Wrong QR', text: check.reason, confirmButtonColor: '#dc2626', width: 300 }); return; }
         scannedData = check.code;
         document.getElementById('success-message').style.display = 'flex';
         document.getElementById('error-message').style.display = 'none';
         document.getElementById('complete-btn').disabled = false;
         if (html5QrCode && html5QrCode.isScanning) html5QrCode.stop();
-    }
+        Swal.fire({
+            icon: 'success',
+            title: 'Order verified',
+            html: 'Order <b>' + check.code + '</b> matches this delivery.<br>Tap <b>Complete</b> to finish.',
+            confirmButtonText: 'OK',
+            confirmButtonColor: '#16a34a',
+            width: 300
+        });
+    });
 }
 
 // ===== FIXED: NOW REALLY SAVES TO DB + RE-CHECKS QR =====

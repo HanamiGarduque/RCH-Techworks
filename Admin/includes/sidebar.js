@@ -28,6 +28,7 @@ transition-all duration-500 ease-in-out w-20 hover:w-64 z-50">
             ${createNavItem("../Admin/users_list.php", "fas fa-users", "Users", "users_list.php")}
             ${createNavItem("../Admin/admin_pos.php", "fas fa-cash-register", "Point of Sale", "admin_pos.php")}
             ${createNavItem("../Receipts/receipts_manager.php", "fas fa-receipt", "Receipts", "receipts_manager.php")}
+            ${createNavItem("../Order/void_returns.php", "fas fa-undo-alt", "Voids & Returns", "void_returns.php")}
         </ul>
     </nav>
 

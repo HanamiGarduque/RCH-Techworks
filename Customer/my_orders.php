@@ -61,7 +61,7 @@
         FROM water_refills wr
         LEFT JOIN water_refill_items wri ON wr.refill_id = wri.refill_id
         WHERE wr.user_id = ?
-        AND wr.order_status = 'cancelled'
+        AND wr.order_status IN ('cancelled','voided')
         GROUP BY wr.refill_id
         ORDER BY wr.created_at DESC
     ");
@@ -221,6 +221,7 @@
             .order-items-scroll::-webkit-scrollbar-thumb:hover {
                 background: #9ca3af;
             }
+                    .status-voided{background-color:#e5e7eb;color:#374151}
         </style>
     </head>
 
@@ -253,6 +254,9 @@
                             </button>
                             <button class="tab-button flex-1 text-center py-3 text-sm font-medium rounded-lg" data-tab="cancelled">
                                 <i class="fas fa-times-circle mr-2"></i>Cancelled
+                            </button>
+                            <button class="tab-button flex-1 text-center py-3 text-sm font-medium rounded-lg" data-tab="returns">
+                                <i class="fas fa-undo mr-2"></i>Return/Refund
                             </button>
                         </div>
 
@@ -484,6 +488,14 @@
                                             </div>
 
                                             <div class="flex justify-end gap-2 mt-4">
+                                                <?php
+                                                $refDate = $order['delivery_datetime'] ?: $order['created_at'];
+                                                if (time() <= strtotime($refDate) + 7 * 86400): ?>
+                                                <a href="../Customer/request_return.php?order_number=<?= urlencode($order['order_number']) ?>"
+                                                    class="bg-orange-500 hover:bg-orange-600 text-white px-5 py-2.5 rounded-lg text-sm font-medium inline-flex items-center">
+                                                    <i class="fas fa-undo mr-2"></i>Return/Refund
+                                                </a>
+                                                <?php endif; ?>
                                                 <a href="../Customer/order_details.php?order_number=<?= urlencode($order['order_number']) ?>"
                                                     class="btn-primary text-white px-5 py-2.5 rounded-lg text-sm font-medium inline-flex items-center">
                                                     <i class="fas fa-info-circle mr-2"></i>View Details
@@ -492,6 +504,11 @@
                                         </div>
                                     <?php endforeach; ?>
                                 <?php endif; ?>
+                            </div>
+
+                            <!-- RETURN / REFUND -->
+                            <div id="returns" class="tab-content space-y-4 hidden">
+                                <div id="returnsList"><p class="text-gray-400 text-center py-10">Loading…</p></div>
                             </div>
 
                             <!-- CANCELLED -->
@@ -512,7 +529,7 @@
                                                     <p class="text-xs text-gray-500 mb-1">Order Number</p>
                                                     <p class="font-semibold text-gray-900"><?= htmlspecialchars($order['order_number']) ?></p>
                                                 </div>
-                                                <span class="status-badge status-cancelled">Cancelled</span>
+                                                <span class="status-badge status-cancelled"><?= $order['order_status'] === 'voided' ? 'Voided' : 'Cancelled' ?></span>
                                             </div>
 
                                             <?php
@@ -606,6 +623,60 @@
             });
         </script>
 
-    </body>
+    
+        <script>
+        (function () {
+            const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+            const peso = n => '₱' + Number(n).toLocaleString('en-PH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+            const LABEL = {requested: ['Requested', 'bg-yellow-100 text-yellow-800'], approved: ['Approved', 'bg-blue-100 text-blue-800'],
+                           rejected: ['Rejected', 'bg-red-100 text-red-800'], completed: ['Completed', 'bg-green-100 text-green-800'], cancelled: ['Cancelled', 'bg-gray-100 text-gray-600']};
+            async function api(body) {
+                const r = await fetch('../Order/return_actions.php', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+                const t = await r.text(); try { return JSON.parse(t); } catch (e) { return {success: false, message: 'Server error.'}; }
+            }
+            async function loadReturns() {
+                const box = document.getElementById('returnsList');
+                const d = await api({action: 'my_list'});
+                if (!d.success || !d.returns.length) {
+                    box.innerHTML = '<div class="empty-state"><div class="empty-state-icon"><i class="fas fa-undo"></i></div><p class="text-gray-500 text-lg font-medium">No return/refund requests</p><p class="text-gray-400 text-sm mt-1">Delivered orders can be returned within 7 days.</p></div>';
+                    return;
+                }
+                box.innerHTML = d.returns.map(r => {
+                    const [lbl, cls] = LABEL[r.status] || [r.status, 'bg-gray-100'];
+                    const done = r.status === 'completed' ? (r.resolution === 'refund' ? 'Refunded' : 'Replaced') : lbl;
+                    return `<div class="order-card p-5 rounded-xl bg-white mb-4">
+                      <div class="flex justify-between items-start mb-3"><div><p class="text-xs text-gray-500">Return #</p><p class="font-semibold">${esc(r.return_number)}</p>
+                        <p class="text-xs text-gray-500 mt-1">Order ${esc(r.order_number)} · ${esc(r.created_at)}</p></div>
+                        <span class="px-3 py-1 rounded-full text-xs font-semibold ${cls}">${esc(done)}</span></div>
+                      <p class="text-sm text-gray-700">${esc(r.reason)}</p>
+                      <p class="text-sm mt-1">${r.resolution === 'refund' ? 'Return &amp; Refund: <b class="text-orange-600">' + peso(r.refund_amount) + '</b> (cash)' : 'Return &amp; Change (replacement)'}</p>
+                      ${r.status === 'rejected' && r.admin_note ? '<p class="text-sm text-red-600 mt-2"><i class="fas fa-info-circle mr-1"></i>' + esc(r.admin_note) + '</p>' : ''}
+                      <div class="flex justify-end gap-2 mt-3">
+                        ${r.status === 'requested' ? `<button onclick="cancelReturn(${r.return_id})" class="btn-danger text-white px-4 py-2 rounded-lg text-sm">Cancel Request</button>` : ''}
+                        <button onclick="viewReturn(${r.return_id})" class="btn-primary text-white px-4 py-2 rounded-lg text-sm">Details</button></div></div>`;
+                }).join('');
+            }
+            window.viewReturn = async function (id) {
+                const d = await api({action: 'detail', return_id: id});
+                if (!d.success) return Swal.fire({icon: 'error', title: 'Error', text: d.message});
+                const r = d.return;
+                Swal.fire({title: esc(r.return_number), width: 600, confirmButtonColor: '#2563eb', html: `<div style="text-align:left;font-size:14px">
+                  <p><b>Status:</b> ${esc((LABEL[r.status] || [r.status])[0])}</p><p><b>Reason:</b> ${esc(r.reason)}</p>${r.description ? '<p><b>Details:</b> ' + esc(r.description) + '</p>' : ''}
+                  ${r.admin_note ? '<p><b>Station note:</b> ' + esc(r.admin_note) + '</p>' : ''}
+                  <table style="width:100%;margin:10px 0">${d.items.map(i => `<tr><td>${esc(i.item_name)} × ${i.quantity}</td><td style="text-align:right">${peso(i.amount)}</td></tr>`).join('')}</table>
+                  <div style="display:flex;flex-wrap:wrap;gap:6px">${d.photos.map(p => `<a href="../${esc(p)}" target="_blank"><img src="../${esc(p)}" style="width:72px;height:72px;object-fit:cover;border-radius:8px"></a>`).join('')}</div></div>`});
+            };
+            window.cancelReturn = async function (id) {
+                const c = await Swal.fire({icon: 'warning', title: 'Cancel this request?', showCancelButton: true, confirmButtonText: 'Yes, cancel', confirmButtonColor: '#dc2626'});
+                if (!c.isConfirmed) return;
+                const d = await api({action: 'cancel', return_id: id});
+                await Swal.fire({icon: d.success ? 'success' : 'error', title: d.message});
+                loadReturns();
+            };
+            document.querySelector('[data-tab="returns"]').addEventListener('click', loadReturns);
+            if (location.hash === '#returns') setTimeout(() => document.querySelector('[data-tab="returns"]').click(), 0);
+        })();
+        </script>
+</body>
 
     </html>

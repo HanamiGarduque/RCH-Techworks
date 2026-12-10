@@ -44,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 user_id, order_number, total_amount, order_status, transaction_type,
                 customer_name, amount_paid, change_amount, created_at
             ) VALUES (
-                :user_id, :order_number, :total_amount, 'Completed',
+                :user_id, :order_number, :total_amount, 'completed',
                 :transaction_type, :customer_name, :amount_paid, :change_amount, NOW()
             )
         ");

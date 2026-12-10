@@ -318,6 +318,12 @@
 
      </div>
      <script>
+         // Local (device) date as YYYY-MM-DD. toISOString() is UTC and is a day behind in the Philippines before 8 AM.
+         function getLocalToday() {
+             const d = new Date();
+             return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+         }
+
          // Global variables
          let currentPeriodPickup = "morning";
          let currentPeriodDelivery = "morning";
@@ -579,7 +585,7 @@
              if (!deliveryData) return;
 
              const pickupList = document.getElementById('pickup-list');
-             const today = new Date().toISOString().split('T')[0];
+             const today = getLocalToday();
 
              pickupList.innerHTML = '';
 
@@ -635,7 +641,7 @@
              if (!deliveryData) return;
 
              const deliveryList = document.getElementById('delivery-list');
-             const today = new Date().toISOString().split('T')[0];
+             const today = getLocalToday();
 
              deliveryList.innerHTML = '';
 
@@ -1025,7 +1031,7 @@
                  .then(data => {
                      deliveryData = data;
                      const activeList = document.getElementById('active-list');
-                     const today = new Date().toISOString().split('T')[0];
+                     const today = getLocalToday();
 
                      // --- Active ---
                      const activeOrders = data.active;

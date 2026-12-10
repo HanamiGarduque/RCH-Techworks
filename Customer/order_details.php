@@ -170,7 +170,7 @@ $subtotal = 0;
 foreach ($orderItems as $item) { $subtotal += $item['subtotal']; }
 $total = $subtotal; 
 function formatCurrency($amount) { return '₱' . number_format($amount, 2); }
-$statusColors = ['Pending' => 'text-yellow-600 bg-yellow-50','Assigned' => 'text-blue-600 bg-blue-50','Confirmed' => 'text-blue-600 bg-blue-50','On delivery' => 'text-purple-600 bg-purple-50','Delivered' => 'text-green-600 bg-green-50','Cancelled' => 'text-red-600 bg-red-50'];
+$statusColors = ['Voided' => 'text-gray-700 bg-gray-100','Pending' => 'text-yellow-600 bg-yellow-50','Assigned' => 'text-blue-600 bg-blue-50','Confirmed' => 'text-blue-600 bg-blue-50','On delivery' => 'text-purple-600 bg-purple-50','Delivered' => 'text-green-600 bg-green-50','Cancelled' => 'text-red-600 bg-red-50'];
 $statusColor = $statusColors[$orderStatus] ?? 'text-gray-600 bg-gray-50';
 $canCancel = strtolower($orderData['order_status']) === 'pending';
 $showMap = in_array(strtolower($orderData['order_status']), ['assigned','pickup_in_progress','picked_up','on_delivery']) && !empty($orderData['rider_id']);
@@ -306,6 +306,15 @@ $showMap = in_array(strtolower($orderData['order_status']), ['assigned','pickup_
                         </div>
                         <?php if ($canCancel): ?>
                             <div class="mt-6 flex justify-end"><button id="cancelOrderBtn" class="bg-red-600 hover:bg-red-700 text-white px-6 py-3 rounded-lg font-medium transition-colors inline-flex items-center gap-2 shadow-sm"><i class="fas fa-times-circle"></i><span>Cancel Order</span></button></div>
+                        <?php endif; ?>
+                        <?php
+                        $refDate = $orderData['delivery_datetime'] ?: $orderData['created_at'];
+                        $canReturn = strtolower($orderData['order_status']) === 'delivered' && time() <= strtotime($refDate) + 7 * 86400;
+                        if ($canReturn): ?>
+                            <div class="mt-6 flex justify-end"><a href="request_return.php?order_number=<?= urlencode($orderData['order_number']) ?>" class="bg-orange-500 hover:bg-orange-600 text-white px-6 py-3 rounded-lg font-medium transition-colors inline-flex items-center gap-2 shadow-sm"><i class="fas fa-undo"></i> Return/Refund</a></div>
+                        <?php endif; ?>
+                        <?php if (strtolower($orderData['order_status']) === 'voided'): ?>
+                            <div class="mt-6 bg-gray-100 border border-gray-200 text-gray-700 rounded-xl p-4 text-sm"><i class="fas fa-ban mr-2"></i>This order was voided by the station.</div>
                         <?php endif; ?>
                     </div>
                 </div>

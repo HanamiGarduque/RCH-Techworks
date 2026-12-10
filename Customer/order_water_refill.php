@@ -493,9 +493,11 @@ $user_id = $_SESSION['id'] ?? null;
         }
 
         function getTodayString() {
-            return new Date().toISOString().split('T')[0];
+            const d = new Date();
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            return `${d.getFullYear()}-${mm}-${dd}`;
         }
-
         function getCurrentTime() {
             const now = new Date();
             return now.getHours() * 100 + now.getMinutes();

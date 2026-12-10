@@ -247,17 +247,26 @@ $availableRiders = $ridersStmt->fetchAll(PDO::FETCH_ASSOC);
                             <h1 class="text-2xl text-gray-700 font-semibold">Order Details - <?= htmlspecialchars($order['order_number']) ?></h1>
                         </div>
                         <div class="flex gap-3">
-                            <?php if (!$allGallonsProcessed && $order['order_status'] !== 'cancelled'): ?>
+                            <?php if (!$allGallonsProcessed && !in_array($order['order_status'], ['cancelled','voided'], true)): ?>
                                 <a href="process_order.php?order_number=<?= urlencode($orderNumber) ?>" class="flex items-center gap-2 bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-lg font-medium transition shadow-md"><i class="fas fa-qrcode"></i> Process Order</a>
                             <?php endif; ?>
-                            <?php if ($allGallonsProcessed && $order['order_status'] !== 'cancelled'): ?>
+                            <?php if ($allGallonsProcessed && !in_array($order['order_status'], ['cancelled','voided'], true)): ?>
                                 <button onclick="openAssignRiderModal()" class="flex items-center gap-2 bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg font-medium transition shadow-md"><i class="fas fa-user-plus"></i> <?= $order['rider_name'] ? 'Reassign Rider' : 'Assign Rider' ?></button>
                             <?php endif; ?>
-                            <?php if ($order['order_status'] !== 'cancelled' && $order['order_status'] !== 'delivered'): ?>
+                            <?php if (!in_array($order['order_status'], ['cancelled','voided','delivered'], true)): ?>
                                 <button onclick="openRescheduleModal()" class="flex items-center gap-2 bg-amber-500 hover:bg-amber-600 text-white px-4 py-2 rounded-lg font-medium transition shadow-md"><i class="fas fa-calendar-alt"></i> Reschedule</button>
                             <?php endif; ?>
-                            <?php if ($order['order_status'] !== 'cancelled' && $order['order_status'] !== 'delivered'): ?>
+                            <?php if (!in_array($order['order_status'], ['cancelled','voided','delivered'], true)): ?>
                                 <button id="cancelOrderBtn" class="flex items-center gap-2 bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-lg font-medium transition shadow-md"><i class="fas fa-times-circle"></i> Cancel Order</button>
+                            <?php endif; ?>
+                                                    <?php if (in_array($order['order_status'], ['processed','delivered'], true) && date('Y-m-d', strtotime($order['created_at'])) === date('Y-m-d')): ?>
+                                <button onclick="openVoid('online', <?= (int)$order['refill_id'] ?>)" class="flex items-center gap-2 bg-gray-700 hover:bg-gray-800 text-white px-4 py-2 rounded-lg font-medium transition shadow-md"><i class="fas fa-ban"></i> Void</button>
+                            <?php endif; ?>
+                            <?php if ($order['order_status'] === 'delivered'): ?>
+                                <a href="void_returns.php?new_return=<?= urlencode($order['order_number']) ?>&tab=returns" class="flex items-center gap-2 bg-purple-500 hover:bg-purple-600 text-white px-4 py-2 rounded-lg font-medium transition shadow-md"><i class="fas fa-undo"></i> Return/Refund</a>
+                            <?php endif; ?>
+                            <?php if ($order['order_status'] === 'voided'): ?>
+                                <span class="flex items-center gap-2 bg-red-100 text-red-700 px-4 py-2 rounded-lg font-semibold"><i class="fas fa-ban"></i> Voided</span>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -422,11 +431,16 @@ function generateTransactionQR(orderNumber){
                 })
                 .catch(err => { console.error(err); Swal.fire({ icon: 'error', title: 'Error', text: 'Real error: ' + err.message, confirmButtonColor: '#dc2626' }); });
         }
+        function getLocalToday() {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
         function openRescheduleModal() {
             Swal.fire({
                 title: 'Reschedule Order',
                 html: ` <div style="text-align: left; display: flex; flex-direction: column; gap: 8px; font-size: 0.875rem;"> <label for="rescheduleType" style="font-weight: 500;">Reschedule Type:</label> <select id="rescheduleType" class="swal2-input" style="width: 100%; padding: 6px; font-size: 0.875rem; color: #3b82f6; border: 1px solid #d1d5db; border-radius: 4px;"><option value="">-- Select Type --</option><option value="pickup">Pickup Date & Time</option><option value="delivery">Delivery Date & Time</option></select>
-            <label for="newDate" style="font-weight: 500;">New Date:</label><input type="date" id="newDate" class="swal2-input" style="width: 87%; padding: 6px; font-size: 0.875rem;" min="${new Date().toISOString().split('T')[0]}">
+            <label for="newDate" style="font-weight: 500;">New Date:</label><input type="date" id="newDate" class="swal2-input" style="width: 87%; padding: 6px; font-size: 0.875rem;" min="${getLocalToday()}">
             <label for="timeSlot" style="font-weight: 500;">Time Slot:</label><select id="timeSlot" class="swal2-input" style="width: 100%; padding: 6px; font-size: 0.875rem; color: #3b82f6; border: 1px solid #d1d5db; border-radius: 4px;" disabled><option value="">-- Select time slot first --</option></select>
             <label for="rescheduleReason" style="font-weight: 500;">Reason for Rescheduling:</label><textarea id="rescheduleReason" class="swal2-textarea" placeholder="Enter reason for rescheduling..." style="width: 87%; padding: 6px; font-size: 0.875rem; height: 90px; resize: vertical;"></textarea></div>`,
                 icon: 'question', showCancelButton: true, confirmButtonText: 'Reschedule', cancelButtonText: 'Cancel',
@@ -635,5 +649,6 @@ function generateTransactionQR(orderNumber){
             setInterval(fetchCustomerLive, 10000);
         });
     </script>
+<script src="void_modal.js"></script>
 </body>
 </html>
