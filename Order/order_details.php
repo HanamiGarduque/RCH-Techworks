@@ -328,7 +328,7 @@ function generateTransactionQR(orderNumber){
                                             <?php foreach ($orderItems as $item): ?>
                                                 <tr class="<?= $i < count($orderItems) - 1 ? 'border-b' : '' ?>">
                                                     <td class="py-3 px-2"><?= htmlspecialchars($item['item_name'] ?: ($item['gallon_type'] . ' - ' . $item['gallon_size'])) ?></td>
-                                                    <td class="text-center px-2"><span class="inline-block px-2 py-1 text-xs font-semibold rounded-full <?= $item['gallon_owner'] === 'station' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700' ?>"><?= ucfirst($item['gallon_owner']) ?></span></td>
+                                                    <td class="text-center px-2"><span class="inline-block px-2 py-1 text-xs font-semibold rounded-full max-w-[160px] truncate align-middle <?= $item['gallon_owner'] === 'station' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700' ?>"><?= $item['gallon_owner'] === 'station' ? 'Station' : htmlspecialchars($order['customer_name'] ?: 'Customer') ?></span></td>
                                                     <td class="text-center font-semibold px-2"><?= $item['quantity'] ?></td>
                                                     <td class="text-right px-2"><?= formatCurrency($item['unit_price']) ?></td>
                                                     <td class="text-right font-semibold px-2"><?= formatCurrency($item['subtotal']) ?></td>
