@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../session.php';
 redirectIfRoleMismatch('admin');
 require_once '../Database/db_connection.php';
+require_once '../Notification/email.php';
 $database = new Database();
 $db = $database->getConnect();
 
@@ -101,6 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // ===== END FIX 2 =====
 
                 $db->commit();
+                try { emailCustomerOrderStatusByNumber($db, $on, 'processed'); } catch (Throwable $e) { error_log('process email failed: ' . $e->getMessage()); }
                 echo json_encode(['success'=>true,'message'=>'Whole transaction processed successfully.']); 
             } catch (Exception $e) { $db->rollBack(); echo json_encode(['success'=>false,'message'=>$e->getMessage()]); }
             exit;

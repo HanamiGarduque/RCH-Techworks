@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../session.php';
 redirectIfRoleMismatch('rider'); // Only riders can update order status
 require_once '../Database/db_connection.php';
+require_once '../Notification/email.php';
 
 header('Content-Type: application/json');
 
@@ -172,6 +173,13 @@ try {
         error_log('Notification insert failed (delivery still saved): ' . $e->getMessage());
     }
     
+    // ===== CUSTOMER EMAIL on every status change - never breaks the update =====
+    try {
+        emailCustomerOrderStatus($db, (int)($order['user_id'] ?? $order['customer_id'] ?? 0), (string)($order['order_number'] ?? ''), $new_status, $delay_note);
+    } catch (Throwable $e) {
+        error_log('Status email failed (status still saved): ' . $e->getMessage());
+    }
+
     echo json_encode([
         'success' => true,
         'message' => 'Order status updated successfully',

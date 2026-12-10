@@ -120,6 +120,10 @@ try {
              $notificationSuccess = false;
         }
 
+        // 1b. Email the customer: rider assigned (never breaks the response)
+        try { emailCustomerOrderStatus($db, $customerId, $orderNumber, 'assigned'); }
+        catch (Throwable $e) { error_log('assign_rider: customer status email failed: ' . $e->getMessage()); }
+
         // 2. Notify Rider (In-App): An Order has been assigned
         $titleRider = "New Delivery Assignment";
         $messageRider = "You have been assigned Order #$orderNumber. Please Accept or Decline it in your dashboard.";

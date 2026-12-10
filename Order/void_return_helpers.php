@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../Notification/email.php';
 // Order/void_return_helpers.php - shared logic for VOID and RETURN/REFUND.
 // source 'pos'    => orders / order_items        (key = order_id)
 // source 'online' => water_refills / water_refill_items (key = refill_id)
@@ -97,6 +98,11 @@ function vr_notify(PDO $db, int $userId, string $title, string $msg, string $lin
         $db->prepare("INSERT INTO notifications (user_id, title, message, link, status, created_at)
                       VALUES (?, ?, ?, ?, 'unread', NOW())")->execute([$userId, $title, $msg, $link]);
     } catch (Throwable $e) { error_log('vr_notify: ' . $e->getMessage()); }
+    // Customers also get an email (admins/riders do not - emailCustomerByUserId only sends to role=customer)
+    try {
+        if (preg_match('/#?(ORD[0-9A-Za-z]+|POS[0-9A-Za-z]+|RTN[0-9A-Za-z]+)/', $title . ' ' . $msg, $m)) { $ref = $m[1]; } else { $ref = ''; }
+        emailCustomerByUserId($db, $userId, $ref, $title, $msg);
+    } catch (Throwable $e) { error_log('vr_notify email: ' . $e->getMessage()); }
 }
 
 function vr_notify_admins(PDO $db, string $title, string $msg, string $link): void {

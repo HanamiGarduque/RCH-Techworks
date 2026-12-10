@@ -148,9 +148,8 @@ try {
 
     // Emails - never let them break JSON or roll back the reschedule
     try {
-        if (function_exists('notifyCustomerOrderRescheduled')) {
-            notifyCustomerOrderRescheduled($order['customer_email'], $order['customer_name'], $orderNumber, $newDate, $newTime, $reason);
-        }
+        // (was calling notifyCustomerOrderRescheduled(), which does not exist, so no email was ever sent)
+        emailCustomerByUserId($db, (int)$order['customer_id'], $orderNumber, "🕒 Order Rescheduled", $notificationMessageCustomer);
         if ($order['rider_email'] && function_exists('notifyRiderOrderRescheduled')) {
             notifyRiderOrderRescheduled($order['rider_email'], $order['rider_name'], $orderNumber, $newDate, $newTime, $reason);
         }

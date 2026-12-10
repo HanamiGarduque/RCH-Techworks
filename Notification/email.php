@@ -691,4 +691,100 @@ function notifyRiderDeliveryCancelled($email, $fullName, $orderNumber, $reason =
         </div>";
     return sendEmail($email, $fullName, "Assigned Order Cancelled — Order #$orderNumber", $html);
 }
+
+// =====================================
+//  CUSTOMER: EMAIL ON EVERY ORDER STATUS CHANGE
+//  Safe by design: never throws, never prints, never breaks the caller.
+// =====================================
+function orderStatusEmailContent($status, $note = null)
+{
+    $map = [
+        'pending'            => ['⏳', 'Order Received',        'We received your order and it is waiting to be processed by our station.'],
+        'processed'          => ['✅', 'Order Processed',       'Your order has been checked and processed by our station. We are now arranging a rider for you.'],
+        'assigned'           => ['🛵', 'Rider Assigned',        'A rider has been assigned to your order and will handle your pickup and delivery.'],
+        'pickup_in_progress' => ['🚚', 'Pickup In Progress',    'Your rider is on the way to pick up your gallons.'],
+        'picked_up'          => ['📦', 'Gallons Picked Up',     'Your rider has picked up your gallons. They will be refilled and delivered to you.'],
+        'on_delivery'        => ['🚚', 'Out for Delivery',      'Your order is on its way! Please prepare the payment (Cash on Delivery).'],
+        'delivered'          => ['🎉', 'Order Delivered',       'Your order has been delivered. Thank you for choosing RCH Water! If there is a problem with your order, you can request a return/refund within 7 days from My Orders.'],
+        'pickup_delayed'     => ['⚠️', 'Pickup Delayed',        'Your pickup is running late. We are sorry for the inconvenience and are working on it.'],
+        'delivery_delayed'   => ['⚠️', 'Delivery Delayed',      'Your delivery is running late. We are sorry for the inconvenience and are working on it.'],
+        'cancelled'          => ['❌', 'Order Cancelled',       'Your order has been cancelled.'],
+    ];
+    $c = $map[$status] ?? ['ℹ️', 'Order Update', 'There is an update on your order: ' . ucwords(str_replace('_', ' ', (string)$status)) . '.'];
+    if ($note && strpos((string)$status, 'delayed') !== false) {
+        $c[2] .= ' Reason: ' . $note;
+    }
+    return $c; // [emoji, title, message]
+}
+
+function emailCustomerByUserId($db, $userId, $orderNumber, $title, $message)
+{
+    try {
+        $userId = (int)$userId;
+        if ($userId <= 0) return false;
+        $q = $db->prepare("SELECT email, name FROM users WHERE user_id = ? AND role = 'customer' LIMIT 1");
+        $q->execute([$userId]);
+        $u = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$u || empty($u['email'])) return false;
+
+        $base = rtrim(getenv('APP_URL') ?: 'http://localhost/Tin_RCH-Techworks', '/');
+        $link = ((string)$orderNumber !== '')
+            ? $base . '/Customer/order_details.php?order_number=' . rawurlencode((string)$orderNumber)
+            : $base . '/Customer/my_orders.php';
+        $name = htmlspecialchars((string)$u['name'], ENT_QUOTES, 'UTF-8');
+        $t    = htmlspecialchars((string)$title, ENT_QUOTES, 'UTF-8');
+        $m    = nl2br(htmlspecialchars((string)$message, ENT_QUOTES, 'UTF-8'));
+        $o    = htmlspecialchars((string)$orderNumber, ENT_QUOTES, 'UTF-8');
+
+        $html = "
+        <div style='font-family: Arial, sans-serif; line-height: 1.6; color: #1F2937; max-width: 600px; margin: auto; border: 1px solid #E5E7EB; padding: 20px; border-radius: 8px;'>
+            <h2 style='color: #2563EB; border-bottom: 2px solid #EFF6FF; padding-bottom: 10px;'>$t</h2>
+            <p>Hi $name,</p>
+            <p>$m</p>
+            <div style='background-color: #F9FAFB; padding: 12px 15px; border-radius: 6px; margin: 20px 0;'>
+                " . ($o !== '' ? "<strong>Order No.:</strong> <span style='float: right; font-weight: bold;'>#$o</span>" : "<strong>Check your orders for details.</strong>") . "
+            </div>
+            <p style='text-align:center; margin: 30px 0;'>
+                <a href='$link' style='background-color: #2563EB; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 8px; display:inline-block; font-weight: bold;'>View My Order</a>
+            </p>
+            <p style='margin-top:20px;'>Best regards,<br>RCH Water Team</p>
+        </div>";
+        $lvl = ob_get_level();
+        ob_start();
+        try {
+            $subject = strip_tags((string)$title) . ($orderNumber !== '' ? " - #" . $orderNumber : '');
+            $ok = sendEmail($u['email'], $u['name'], $subject, $html);
+        } finally {
+            $stray = '';
+            while (ob_get_level() > $lvl) { $stray .= ob_get_clean(); }
+        }
+        if ($stray !== '') error_log('emailCustomerByUserId stray output: ' . $stray);
+        return $ok;
+    } catch (Throwable $e) {
+        error_log('emailCustomerByUserId failed: ' . $e->getMessage());
+        return false;
+    }
+}
+
+// Email the customer about a status change (looks the customer up by user id)
+function emailCustomerOrderStatus($db, $userId, $orderNumber, $status, $note = null)
+{
+    [$emoji, $title, $msg] = orderStatusEmailContent($status, $note);
+    return emailCustomerByUserId($db, $userId, $orderNumber, "$emoji $title", $msg);
+}
+
+// Same, when only the order number is known
+function emailCustomerOrderStatusByNumber($db, $orderNumber, $status, $note = null)
+{
+    try {
+        $q = $db->prepare("SELECT user_id FROM water_refills WHERE order_number = ? LIMIT 1");
+        $q->execute([$orderNumber]);
+        $uid = (int)$q->fetchColumn();
+        return $uid ? emailCustomerOrderStatus($db, $uid, $orderNumber, $status, $note) : false;
+    } catch (Throwable $e) {
+        error_log('emailCustomerOrderStatusByNumber failed: ' . $e->getMessage());
+        return false;
+    }
+}
+
 ?>
